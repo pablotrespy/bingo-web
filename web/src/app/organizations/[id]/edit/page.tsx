@@ -9,9 +9,13 @@ export default function EditOrganizationPage() {
   const router = useRouter();
   const [form, setForm] = useState({ name: "", taxId: "", phone: "", email: "", postalCode: "", status: "ACTIVE" });
   const [message, setMessage] = useState("");
+  function authHeaders(contentType?: string): HeadersInit {
+    const token = localStorage.getItem("bingo_access_token");
+    return { ...(contentType ? { "Content-Type": contentType } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  }
 
   useEffect(() => {
-    fetch("http://localhost:3000/organizations").then((response) => response.json()).then((items) => {
+    fetch("http://localhost:3000/organizations", { headers: authHeaders() }).then((response) => response.json()).then((items) => {
       const organization = items.find((item: { id: string }) => item.id === params.id);
       if (organization) setForm({ name: organization.name ?? "", taxId: organization.taxId ?? "", phone: organization.phone ?? "", email: organization.email ?? "", postalCode: organization.postalCode ?? "", status: organization.status ?? "ACTIVE" });
     });
@@ -19,7 +23,7 @@ export default function EditOrganizationPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const response = await fetch(`http://localhost:3000/organizations/${params.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    const response = await fetch(`http://localhost:3000/organizations/${params.id}`, { method: "PATCH", headers: authHeaders("application/json"), body: JSON.stringify(form) });
     setMessage(response.ok ? "Organización actualizada correctamente." : "No fue posible actualizar la organización.");
     if (response.ok) setTimeout(() => router.push("/organizations"), 700);
   }

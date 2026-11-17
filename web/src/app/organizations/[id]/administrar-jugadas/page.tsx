@@ -1,0 +1,102 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import type { SyntheticEvent } from "react";
+
+type Local = { id: string };
+
+export default function AdministrarJugadasPage() {
+  const { id } = useParams<{ id: string }>();
+  const [role, setRole] = useState("USUARIO");
+  const [localId, setLocalId] = useState("");
+  const [tab, setTab] = useState<"crear" | "lista">("crear");
+
+  useEffect(() => {
+    const storedUser = localStorage.getItem("bingo_user");
+    if (storedUser) {
+      try {
+        const user = JSON.parse(storedUser);
+        setRole(user.roles?.[0] || user.role || "USUARIO");
+      } catch {}
+    }
+
+    const token = localStorage.getItem("bingo_access_token");
+    fetch(`http://localhost:3000/locals/organization/${id}`, {
+      headers: { Authorization: `Bearer ${token ?? ""}` },
+    })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((locals: Local[]) => setLocalId(locals[0]?.id ?? ""));
+  }, [id]);
+
+  const createHref = `/organizations/${id}/creacion-bingo`;
+  const href = tab === "lista" && localId
+    ? `/organizations/${id}/locals/${localId}/lista-jugadas`
+    : createHref;
+
+  const onLoad = (event: SyntheticEvent<HTMLIFrameElement>) => {
+    const document = event.currentTarget.contentDocument;
+    if (!document?.body) return;
+
+    const clean = () => {
+      if (tab === "lista") {
+        document.querySelectorAll("nav").forEach((element) => element.remove());
+        document.querySelectorAll("a, button").forEach((element) => {
+          const text = element.textContent?.trim() ?? "";
+          if (text === "Crear bingo" || text.includes("Volver a")) {
+            element.remove();
+          }
+        });
+      } else {
+        document.querySelectorAll("a").forEach((element) => {
+          const text = element.textContent?.trim() ?? "";
+          if (text.includes("Volver a la organización") || text.includes("Volver al local")) {
+            element.remove();
+          }
+        });
+      }
+    };
+
+    clean();
+    const observer = new MutationObserver(clean);
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.setTimeout(() => observer.disconnect(), 15000);
+  };
+
+  return (
+    <main className="min-h-screen bg-slate-950 p-6 text-white">
+      <div className="mx-auto max-w-6xl">
+        <div className="mb-4 flex items-center justify-between">
+          <Link href={`/organizations/${id}`} className="text-sm text-cyan-300">
+            ← Volver a la organización
+          </Link>
+          <div className="flex items-center gap-4">
+            <span className="text-sm text-cyan-300">{role}</span>
+            <span className="text-sm text-slate-400">Administrar jugadas</span>
+          </div>
+        </div>
+
+        <nav className="flex flex-wrap gap-2 border-b border-slate-700 pb-3">
+          <button onClick={() => setTab("crear")} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === "crear" ? "bg-cyan-400 text-slate-950" : "border border-slate-700 text-slate-400"}`}>
+            Crear bingo
+          </button>
+          <button onClick={() => setTab("lista")} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === "lista" ? "bg-cyan-400 text-slate-950" : "border border-slate-700 text-slate-400"}`}>
+            Lista de jugadas
+          </button>
+          <button disabled className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-500">Configurar jugadas</button>
+          <button disabled className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-500">Crear plantilla</button>
+          <button disabled className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-500">Crear tipo de jugadas</button>
+        </nav>
+
+        <iframe
+          key={href}
+          title={tab === "lista" ? "Lista de jugadas" : "Formulario crear bingo"}
+          src={href}
+          onLoad={onLoad}
+          className="mt-4 h-[900px] w-full rounded-2xl border border-slate-800 bg-slate-950"
+        />
+      </div>
+    </main>
+  );
+}

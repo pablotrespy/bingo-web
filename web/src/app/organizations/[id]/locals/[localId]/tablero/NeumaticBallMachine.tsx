@@ -1,0 +1,80 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+
+type Ball = { n: number; x: number; y: number; vx: number; vy: number };
+
+export default function NeumaticBallMachine({ active, current }: { active: boolean; current: number | null }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+
+    const width = 300;
+    const height = 540;
+    const cx = width / 2;
+    const cy = 260;
+    const rx = 134;
+    const ry = 238;
+    const radius = 9;
+    const balls: Ball[] = Array.from({ length: 90 }, (_, index) => {
+      const spread = (Math.random() - 0.5) * rx * 1.15;
+      const stack = Math.random() * 34;
+      return { n: index + 1, x: cx + spread, y: cy + ry - radius - stack, vx: 0, vy: 0 };
+    });
+    let last = performance.now();
+    let air = 0;
+    let frame = 0;
+
+    const draw = (now: number) => {
+      const dt = Math.min(0.035, (now - last) / 1000);
+      last = now;
+      air += dt;
+      for (let step = 0; step < 3; step += 1) for (const ball of balls) {
+        if (!active) continue;
+        const nx = (ball.x - cx) / rx;
+        const ny = (ball.y - cy) / ry;
+        const rising = Math.max(0, ny + 0.15);
+        const jet = Math.exp(-((nx - 0.24) ** 2) / 0.06) + Math.exp(-((nx + 0.24) ** 2) / 0.06) + Math.exp(-(nx ** 2) / 0.1);
+        const bottomBoost = Math.max(0, ny + 0.2);
+        const force = active ? jet * (500 + 420 * rising) + bottomBoost * 650 : 0;
+        ball.vx += (Math.sin(air * 5.5 + ball.n * 2.4) * 180 + (cx - ball.x) * 0.42) * dt;
+        ball.vy += (380 - force + (active ? Math.cos(air * 8 + ball.n) * 55 : 0)) * dt;
+        ball.vx *= Math.exp(-(active ? 0.55 : 1.8) * dt);
+        ball.vy *= Math.exp(-(active ? 0.45 : 1.2) * dt);
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+        const ox = (ball.x - cx) / (rx - radius);
+        const oy = (ball.y - cy) / (ry - radius);
+        const distance = Math.hypot(ox, oy);
+        if (distance > 1) {
+          ball.x = cx + (ball.x - cx) / distance;
+          ball.y = cy + (ball.y - cy) / distance;
+          const normalX = ox / distance;
+          const normalY = oy / distance;
+          const impact = ball.vx * normalX + ball.vy * normalY;
+          if (impact > 0) { ball.vx -= impact * 1.55 * normalX; ball.vy -= impact * 1.55 * normalY; }
+        }
+      }
+      for (let i = 0; i < balls.length; i += 1) for (let j = i + 1; j < balls.length; j += 1) {
+        const a = balls[i]; const b = balls[j]; const dx = b.x - a.x; const dy = b.y - a.y; const distance = Math.hypot(dx, dy) || 0.01;
+        if (distance >= radius * 2 + 0.5) continue;
+        const nx = dx / distance; const ny = dy / distance; const push = (radius * 2 + 0.5 - distance) / 2;
+        a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+        const relative = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+        if (relative < 0) { const impulse = -relative * (active ? 0.82 : 0.35); a.vx -= impulse * nx; a.vy -= impulse * ny; b.vx += impulse * nx; b.vy += impulse * ny; }
+      }
+      canvas.width = width; canvas.height = height; context.clearRect(0, 0, width, height);
+      const haze = context.createRadialGradient(cx, cy + 150, 4, cx, cy + 50, 245); haze.addColorStop(0, "rgba(31,147,255,.18)"); haze.addColorStop(1, "rgba(21,100,206,0)"); context.fillStyle = haze; context.beginPath(); context.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); context.fill();
+      if (active) for (let i = 0; i < 5; i += 1) { const x = cx + (i - 2) * 18 + Math.sin(air * 3 + i) * 6; context.strokeStyle = "rgba(58,177,255,.22)"; context.lineWidth = 2; context.beginPath(); context.moveTo(x, cy + ry - 12); context.quadraticCurveTo(x + Math.sin(air * 4 + i) * 14, cy + 80, x + Math.sin(air * 2 + i) * 24, cy - 120); context.stroke(); }
+      for (const ball of balls) { const gradient = context.createRadialGradient(ball.x - 3, ball.y - 4, 1, ball.x, ball.y, radius); gradient.addColorStop(0, "#fff"); gradient.addColorStop(0.75, "#e9eef5"); gradient.addColorStop(1, "#9daabf"); context.fillStyle = gradient; context.beginPath(); context.arc(ball.x, ball.y, radius, 0, Math.PI * 2); context.fill(); context.strokeStyle = "#8393a7"; context.stroke(); context.fillStyle = "#c92032"; context.font = "bold 8px Arial"; context.textAlign = "center"; context.textBaseline = "middle"; context.fillText(String(ball.n), ball.x, ball.y + 0.5); }
+      frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
+
+  return <div className="-mt-36 flex flex-col items-center"><div className="relative -top-12 flex h-44 w-44 items-center justify-center rounded-full border-4 border-orange-400 bg-blue-400 text-8xl font-black text-red-500 shadow-[0_0_30px_rgba(40,156,255,.4)]">{current ?? "--"}</div><div className="relative -top-8 -mb-8 h-20 w-24 [clip-path:polygon(50%_0,100%_100%,0_100%)] bg-gradient-to-b from-sky-400/80 to-sky-900/80" /><div className="relative h-[320px] w-[170px] overflow-hidden rounded-[50%] border-[3px] border-cyan-200/75 bg-[radial-gradient(ellipse_at_50%_48%,rgba(16,45,82,.9),rgba(2,9,24,.98)_72%)] shadow-[inset_0_0_28px_rgba(125,211,252,0.18),0_8px_22px_rgba(0,0,0,0.7)]"><canvas ref={canvasRef} className="absolute inset-0 h-full w-full" /></div><div className="h-5 w-20 rounded-lg border-2 border-amber-200/60 bg-gradient-to-b from-amber-300 via-amber-600 to-slate-700" /><div className="relative h-16 w-40 [clip-path:polygon(26%_0,74%_0,96%_88%,88%_100%,12%_100%,4%_88%)] border-b-[6px] border-amber-300 bg-gradient-to-r from-slate-950 via-sky-900 to-slate-950 shadow-[0_0_20px_rgba(19,118,255,.55)]"><div className="absolute left-[15%] right-[15%] top-8 h-1 rounded-full bg-cyan-300 shadow-[0_0_12px_rgba(32,183,255,.95)]" /></div></div>;
+}

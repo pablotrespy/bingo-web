@@ -7,7 +7,6 @@ export default function UsersPage() {
   const [users, setUsers] = useState<Array<{ id: string; publicCode?: string; fullName: string; identification?: string; email: string; isActive: boolean; roleCode?: string }>>([]);
   const [sessionUser, setSessionUser] = useState<{ fullName?: string; email?: string; roles?: Array<string | { code?: string }> }>({});
   useEffect(() => { const token = window.localStorage.getItem("bingo_access_token"); const storedUser = window.localStorage.getItem("bingo_user"); if (storedUser) { try { setSessionUser(JSON.parse(storedUser)); } catch { setSessionUser({}); } } fetch("http://localhost:3000/users", { headers: { Authorization: `Bearer ${token ?? ""}` } }).then((r) => r.ok ? r.json() : []).then(setUsers); }, []);
-  const currentName = sessionUser.fullName || sessionUser.email || "Usuario";
   const currentRole = typeof sessionUser.roles?.[0] === "string" ? sessionUser.roles[0] : sessionUser.roles?.[0]?.code || "USUARIO";
   return (
     <main className="min-h-screen bg-slate-950 text-white">
@@ -17,7 +16,7 @@ export default function UsersPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.25em] text-cyan-400">BINGO-WEB</p>
             <h1 className="mt-1 text-xl font-semibold">Usuarios de la organización</h1>
           </div>
-          <div className="flex items-center gap-4"><div className="text-right"><p className="text-sm text-slate-200">{currentName}</p><p className="text-xs text-cyan-300">{currentRole}</p></div><Link className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:border-cyan-400 hover:text-cyan-300" href="/dashboard">Volver al panel</Link></div>
+          <div className="flex items-center gap-4"><span className="text-sm text-cyan-300">{currentRole}</span><Link className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:border-cyan-400 hover:text-cyan-300" href="/dashboard">Volver al panel</Link></div>
         </div>
       </header>
 

@@ -28,6 +28,13 @@ export default function LoginPage() {
 
       window.localStorage.setItem("bingo_access_token", data.accessToken);
       window.localStorage.setItem("bingo_user", JSON.stringify(data.user));
+      // Cada inicio de sesión comienza sin una jugada seleccionada en el tablero.
+      // Mesa de control volverá a cargar explícitamente la próxima jugada.
+      for (const key of Object.keys(window.localStorage)) {
+        if (key.startsWith("bingo-selected-game-") || key.startsWith("bingo-draw-") || key.startsWith("bingo-winners-") || key.startsWith("bingo-phase-")) {
+          window.localStorage.removeItem(key);
+        }
+      }
       router.push(data.user.mustChangePassword ? "/change-password" : "/dashboard");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "No fue posible conectar con el backend");

@@ -7,13 +7,26 @@ import Link from "next/link";
 export default function OrganizationsPage() {
   const [organizations, setOrganizations] = useState<Array<{ id: string; publicCode?: string; name: string; legalName?: string; status: string }>>([]);
   const [message, setMessage] = useState("");
+  const [currentUser, setCurrentUser] = useState("");
+  function authHeaders(contentType?: string): HeadersInit {
+    const token = localStorage.getItem("bingo_access_token");
+    return {
+      ...(contentType ? { "Content-Type": contentType } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  }
   async function changeStatus(id: string, status: string) {
-    const response = await fetch(`http://localhost:3000/organizations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+    const response = await fetch(`http://localhost:3000/organizations/${id}`, { method: "PATCH", headers: authHeaders("application/json"), body: JSON.stringify({ status }) });
     if (response.ok) setOrganizations((items) => items.map((item) => item.id === id ? { ...item, status } : item));
     else setMessage("No fue posible cambiar el estado");
   }
   useEffect(() => {
-    fetch("http://localhost:3000/organizations").then((response) => response.json()).then(setOrganizations).catch(() => setOrganizations([]));
+    const storedUser = localStorage.getItem("bingo_user");
+    if (storedUser) { try { const user = JSON.parse(storedUser); const activeRole = user.roles?.[0] || user.role || "USUARIO"; setCurrentUser(activeRole); if (!['INGENIERIA', 'SUPER_ADMIN'].includes(activeRole)) { window.location.assign("/dashboard"); return; } } catch { window.location.assign("/dashboard"); return; } }
+    fetch("http://localhost:3000/organizations", { headers: authHeaders() }).then((response) => {
+      if (!response.ok) throw new Error("No fue posible cargar las organizaciones");
+      return response.json();
+    }).then(setOrganizations).catch(() => setOrganizations([]));
   }, []);
   return (
     <main className="min-h-screen bg-slate-950 text-white">
@@ -23,7 +36,7 @@ export default function OrganizationsPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.25em] text-cyan-400">BINGO-WEB</p>
             <h1 className="mt-1 text-xl font-semibold">Organizaciones</h1>
           </div>
-          <Link className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:border-cyan-400 hover:text-cyan-300" href="/dashboard">Volver al panel</Link>
+          <div className="flex items-center gap-4"><span className="text-sm text-slate-400">{currentUser}</span><Link className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 transition hover:border-cyan-400 hover:text-cyan-300" href="/dashboard">Volver al panel</Link></div>
         </div>
       </header>
 

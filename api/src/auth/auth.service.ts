@@ -13,6 +13,8 @@ export class AuthService {
 
   async login(email: string, password: string) {
     const normalizedEmail = email?.trim().toLowerCase();
+    await this.pool.query(`UPDATE roles SET code='OPERA_ADMIN', name='OPERA_ADMIN' WHERE code='SUPERVISOR'`);
+    await this.pool.query(`UPDATE roles SET code='LOCAL_ADMIN', name='LOCAL_ADMIN' WHERE code='SALA_ADMIN'`);
 
     const result = await this.pool.query(
       `
