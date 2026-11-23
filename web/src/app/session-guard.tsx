@@ -33,6 +33,6 @@ export default function SessionGuard() {
     };
   }, [pathname]);
 
-  if (pathname === "/login") return null;
+  if (pathname === "/login" || pathname.includes("/tablero")) return null;
   return <div className="fixed right-6 top-4 z-[100] flex items-center gap-3"><span className="text-sm font-semibold text-cyan-300">{role}</span><button type="button" onClick={() => { localStorage.removeItem("bingo_access_token"); localStorage.removeItem("bingo_user"); window.location.assign("/login"); }} className="rounded-lg border border-cyan-400 bg-slate-950 px-4 py-2 text-sm font-semibold text-cyan-300 hover:bg-cyan-400/10">Salir</button></div>;
 }

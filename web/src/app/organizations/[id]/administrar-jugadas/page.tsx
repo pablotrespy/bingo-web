@@ -40,6 +40,15 @@ export default function AdministrarJugadasPage() {
     if (!document?.body) return;
 
     const clean = () => {
+      let currentRole = role;
+      try {
+        const stored = JSON.parse(localStorage.getItem("bingo_user") ?? "{}");
+        currentRole = stored.roles?.[0] || stored.role || role;
+      } catch {}
+      document.querySelectorAll("span, a, button").forEach((element) => {
+        const text = element.textContent?.trim() ?? "";
+        if (text === currentRole || text === "Salir") element.remove();
+      });
       if (tab === "lista") {
         document.querySelectorAll("nav").forEach((element) => element.remove());
         document.querySelectorAll("a, button").forEach((element) => {
@@ -72,7 +81,6 @@ export default function AdministrarJugadasPage() {
             ← Volver a la organización
           </Link>
           <div className="flex items-center gap-4">
-            <span className="text-sm text-cyan-300">{role}</span>
             <span className="text-sm text-slate-400">Administrar jugadas</span>
           </div>
         </div>

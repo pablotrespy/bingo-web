@@ -1,11 +1,17 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Ball = { n: number; x: number; y: number; vx: number; vy: number };
 
 export default function NeumaticBallMachine({ active, current }: { active: boolean; current: number | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [visibleCurrent, setVisibleCurrent] = useState<number | null>(current);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisibleCurrent(current), 500);
+    return () => window.clearTimeout(timer);
+  }, [current]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -76,5 +82,5 @@ export default function NeumaticBallMachine({ active, current }: { active: boole
     return () => cancelAnimationFrame(frame);
   }, [active]);
 
-  return <div className="-mt-36 flex flex-col items-center"><div className="relative -top-12 flex h-44 w-44 items-center justify-center rounded-full border-4 border-orange-400 bg-blue-400 text-8xl font-black text-red-500 shadow-[0_0_30px_rgba(40,156,255,.4)]">{current ?? "--"}</div><div className="relative -top-8 -mb-8 h-20 w-24 [clip-path:polygon(50%_0,100%_100%,0_100%)] bg-gradient-to-b from-sky-400/80 to-sky-900/80" /><div className="relative h-[320px] w-[170px] overflow-hidden rounded-[50%] border-[3px] border-cyan-200/75 bg-[radial-gradient(ellipse_at_50%_48%,rgba(16,45,82,.9),rgba(2,9,24,.98)_72%)] shadow-[inset_0_0_28px_rgba(125,211,252,0.18),0_8px_22px_rgba(0,0,0,0.7)]"><canvas ref={canvasRef} className="absolute inset-0 h-full w-full" /></div><div className="h-5 w-20 rounded-lg border-2 border-amber-200/60 bg-gradient-to-b from-amber-300 via-amber-600 to-slate-700" /><div className="relative h-16 w-40 [clip-path:polygon(26%_0,74%_0,96%_88%,88%_100%,12%_100%,4%_88%)] border-b-[6px] border-amber-300 bg-gradient-to-r from-slate-950 via-sky-900 to-slate-950 shadow-[0_0_20px_rgba(19,118,255,.55)]"><div className="absolute left-[15%] right-[15%] top-8 h-1 rounded-full bg-cyan-300 shadow-[0_0_12px_rgba(32,183,255,.95)]" /></div></div>;
+  return <div className="-mt-36 flex flex-col items-center"><div key={`display-${visibleCurrent ?? "idle"}`} className="relative -top-14 flex h-48 w-48 items-center justify-center rounded-full border-4 border-orange-400 bg-blue-400 text-8xl font-black text-red-500 shadow-[0_0_30px_rgba(40,156,255,.4)] bingo-ball-enter">{visibleCurrent ?? "--"}</div><div key={`transfer-${current ?? "idle"}`} className="relative -top-12 -mb-12 h-32 w-32 overflow-hidden [clip-path:polygon(35%_0,65%_0,100%_100%,0_100%)] bg-gradient-to-b from-sky-400/80 to-sky-900/80"><span className="neumatic-transfer-ball" /></div><div className="relative h-[390px] w-[205px] overflow-hidden rounded-[50%] border-[3px] border-cyan-200/75 bg-[radial-gradient(ellipse_at_50%_48%,rgba(16,45,82,.9),rgba(2,9,24,.98)_72%)] shadow-[inset_0_0_28px_rgba(125,211,252,0.18),0_8px_22px_rgba(0,0,0,0.7)]"><canvas ref={canvasRef} className="absolute inset-0 h-full w-full" /></div><div className="h-6 w-24 rounded-lg border-2 border-amber-200/60 bg-gradient-to-b from-amber-300 via-amber-600 to-slate-700" /><div className="relative h-16 w-40 [clip-path:polygon(26%_0,74%_0,96%_88%,88%_100%,12%_100%,4%_88%)] border-b-[6px] border-amber-300 bg-gradient-to-r from-slate-950 via-sky-900 to-slate-950 shadow-[0_0_20px_rgba(19,118,255,.55)]"><div className="absolute left-[15%] right-[15%] top-8 h-1 rounded-full bg-cyan-300 shadow-[0_0_12px_rgba(32,183,255,.95)]" /></div><style jsx>{` .neumatic-transfer-ball { position:absolute; left:50%; bottom:-12px; width:18px; height:18px; transform:translateX(-50%); border-radius:50%; background:radial-gradient(circle at 30% 25%,#fff,#e9eef5 65%,#9daabf); border:1px solid #8393a7; animation:neumatic-transfer 500ms cubic-bezier(.35,.05,.3,1) both; } @keyframes neumatic-transfer { 0% { opacity:0; transform:translate(-50%, 18px) scale(.7); } 15% { opacity:1; } 78% { opacity:1; } 100% { opacity:0; transform:translate(-50%, -116px) scale(.92); } } `}</style></div>;
 }
