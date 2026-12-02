@@ -9,7 +9,8 @@ export default function NewOrganizationPage() {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const response = await fetch("http://localhost:3000/organizations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.get("name"), taxId: form.get("taxId"), phone: form.get("phone"), email: form.get("email"), postalCode: form.get("postalCode") }) });
+    const token = localStorage.getItem("bingo_access_token");
+    const response = await fetch("http://localhost:3000/organizations", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` }, body: JSON.stringify({ name: form.get("name"), taxId: form.get("taxId"), phone: form.get("phone"), email: form.get("email"), postalCode: form.get("postalCode") }) });
     const data = await response.json();
     setMessage(response.ok ? `Organización creada con ID: ${data.id}` : (data.message ?? "No fue posible crear la organización"));
     if (response.ok) formElement.reset();

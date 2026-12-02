@@ -30,12 +30,27 @@ export default function AdministrarJugadasPage() {
       .then((locals: Local[]) => setLocalId(locals[0]?.id ?? ""));
   }, [id]);
 
+  useEffect(() => {
+    const handleCreated = (event: MessageEvent) => {
+      if (event.data?.type === "bingo-created" && event.data?.target === "lista-jugadas") {
+        setTab("lista");
+      }
+    };
+    window.addEventListener("message", handleCreated);
+    return () => window.removeEventListener("message", handleCreated);
+  }, []);
+
   const createHref = `/organizations/${id}/creacion-bingo`;
-  const href = tab === "lista" && localId
-    ? `/organizations/${id}/locals/${localId}/lista-jugadas`
+  const href = tab === "lista"
+    ? `/organizations/${id}/locals/virtual/lista-jugadas?organization=1`
     : createHref;
 
   const onLoad = (event: SyntheticEvent<HTMLIFrameElement>) => {
+    const framePath = event.currentTarget.contentWindow?.location.pathname ?? "";
+    if (framePath.includes("/lista-jugadas") && tab !== "lista") {
+      setTab("lista");
+      return;
+    }
     const document = event.currentTarget.contentDocument;
     if (!document?.body) return;
 
@@ -49,8 +64,8 @@ export default function AdministrarJugadasPage() {
         const text = element.textContent?.trim() ?? "";
         if (text === currentRole || text === "Salir") element.remove();
       });
+      document.querySelectorAll("nav").forEach((element) => element.remove());
       if (tab === "lista") {
-        document.querySelectorAll("nav").forEach((element) => element.remove());
         document.querySelectorAll("a, button").forEach((element) => {
           const text = element.textContent?.trim() ?? "";
           if (text === "Crear bingo" || text.includes("Volver a")) {
@@ -75,7 +90,7 @@ export default function AdministrarJugadasPage() {
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-[1600px]">
         <div className="mb-4 flex items-center justify-between">
           <Link href={`/organizations/${id}`} className="text-sm text-cyan-300">
             ← Volver a la organización

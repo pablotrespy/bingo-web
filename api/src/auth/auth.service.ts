@@ -15,6 +15,7 @@ export class AuthService {
     const normalizedEmail = email?.trim().toLowerCase();
     await this.pool.query(`UPDATE roles SET code='OPERA_ADMIN', name='OPERA_ADMIN' WHERE code='SUPERVISOR'`);
     await this.pool.query(`UPDATE roles SET code='LOCAL_ADMIN', name='LOCAL_ADMIN' WHERE code='SALA_ADMIN'`);
+    await this.pool.query(`CREATE TABLE IF NOT EXISTS sales_points (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT, public_code char(6) UNIQUE NOT NULL, name text NULL, phone text NULL, email text NULL, address text NULL, postal_code text NULL, is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
 
     const result = await this.pool.query(
       `
@@ -25,6 +26,8 @@ export class AuthService {
         u.password_hash,
         u.is_active,
         u.must_change_password,
+        u.sales_point_id,
+        sp.organization_id AS "organizationId",
         COALESCE(
           ARRAY(
             SELECT DISTINCT r.code
@@ -46,6 +49,7 @@ export class AuthService {
           ARRAY[]::text[]
         ) AS roles
       FROM users u
+      LEFT JOIN sales_points sp ON sp.id=u.sales_point_id
       WHERE LOWER(u.email) = $1
       LIMIT 1
       `,
@@ -78,6 +82,8 @@ export class AuthService {
         fullName: user.full_name,
         roles,
         mustChangePassword: user.must_change_password,
+        organizationId: user.organizationId ?? null,
+        salesPointId: user.sales_point_id ?? null,
       },
     };
   }

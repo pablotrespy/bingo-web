@@ -10,14 +10,14 @@ const today = () => { const now = new Date(); const offset = now.getTimezoneOffs
 export default function CajaPage() {
   const params = useParams<{ id: string; localId: string }>();
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [from, setFrom] = useState("");
+  const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [report, setReport] = useState<PeriodReport | null>(null);
   const [message, setMessage] = useState("");
   const headers = () => ({ Authorization: `Bearer ${localStorage.getItem("bingo_access_token") ?? ""}` });
   const load = async () => { const response = await fetch(`http://localhost:3000/cashier/locals/${params.localId}/shifts/current`, { headers: headers() }); if (response.ok) { const data = await response.json(); setSummary(data); if (data) localStorage.setItem(`cashier-shift-${params.localId}`, data.id); } };
   const loadReport = async () => { if (!from) { setMessage("La fecha inicial es obligatoria"); setReport(null); return; } setMessage(""); const query = new URLSearchParams({ from, to }); const response = await fetch(`http://localhost:3000/cashier/locals/${params.localId}/sales/detail?${query}`, { headers: headers() }); const data = await response.json(); if (!response.ok) { setReport(null); setMessage(data.message ?? "No se pudo consultar el resumen"); return; } setReport(data); };
-  useEffect(() => { load(); }, [params.localId]);
+  useEffect(() => { load(); loadReport(); }, [params.localId]);
   const open = async () => { const response = await fetch(`http://localhost:3000/cashier/locals/${params.localId}/shifts`, { method: "POST", headers: { ...headers(), "Content-Type": "application/json" } }); const data = await response.json(); if (!response.ok) { setMessage(data.message ?? "No se pudo abrir la jornada"); return; } setSummary(data); localStorage.setItem(`cashier-shift-${params.localId}`, data.id); };
   const close = async () => { if (!summary || !window.confirm("¿Confirmas cerrar la jornada e imprimir la tirilla?")) return; const response = await fetch(`http://localhost:3000/cashier/shifts/${summary.id}/close`, { method: "PATCH", headers: { ...headers(), "Content-Type": "application/json" }, body: JSON.stringify({}) }); const data = await response.json(); if (!response.ok) { setMessage(data.message ?? "No se pudo cerrar la jornada"); return; } setSummary(data); localStorage.removeItem(`cashier-shift-${params.localId}`); setMessage("Jornada cerrada correctamente"); window.setTimeout(() => window.print(), 150); };
   const money = (value: string | number) => Number(value ?? 0).toLocaleString("es-CO", { maximumFractionDigits: 2 });

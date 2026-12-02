@@ -7,11 +7,12 @@ import { RoomsModule } from './rooms/rooms.module';
 import { GamesModule } from './games/games.module';
 import { CustomersModule } from './customers/customers.module';
 import { CashierModule } from './cashier/cashier.module';
+import { SalesPointsModule } from './sales-points/sales-points.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
 @Module({
-  imports: [AuthModule, OrganizationsModule, UsersModule, LocalsModule, RoomsModule, GamesModule, CustomersModule, CashierModule],
+  imports: [AuthModule, OrganizationsModule, UsersModule, LocalsModule, RoomsModule, GamesModule, CustomersModule, CashierModule, SalesPointsModule],
   controllers: [AppController],
   providers: [AppService],
 })

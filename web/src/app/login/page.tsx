@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+import { landingPath } from "@/lib/landing-route";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -35,7 +36,7 @@ export default function LoginPage() {
           window.localStorage.removeItem(key);
         }
       }
-      router.push(data.user.mustChangePassword ? "/change-password" : "/dashboard");
+      router.push(landingPath(data.user));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "No fue posible conectar con el backend");
     }
