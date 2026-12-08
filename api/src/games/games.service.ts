@@ -53,6 +53,9 @@ export class GamesService {
       `CREATE TABLE IF NOT EXISTS bingo_sales (id uuid PRIMARY KEY, sale_code varchar(7) UNIQUE NOT NULL, game_id uuid NOT NULL REFERENCES bingo_games(id), customer_document text, quantity integer NOT NULL, range_start integer NOT NULL, range_end integer NOT NULL, sale_mode text NULL, created_at timestamptz NOT NULL DEFAULT now())`,
     );
     await this.pool.query(
+      `CREATE INDEX IF NOT EXISTS bingo_sales_game_range_idx ON bingo_sales(game_id, range_start, range_end)`,
+    );
+    await this.pool.query(
       `CREATE TABLE IF NOT EXISTS sales_points (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT, public_code char(6) UNIQUE NOT NULL, name text NULL, phone text NULL, email text NULL, address text NULL, postal_code text NULL, is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`,
     );
     await this.pool.query(
@@ -178,7 +181,7 @@ export class GamesService {
   async inventory(id: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT cards_sold AS "sold",24000-cards_sold AS "remaining",24000 AS "total" FROM bingo_games WHERE id=$1`,
+      `SELECT cards_sold AS "sold",(SELECT count(*)::int FROM bingo_card_catalog)-cards_sold AS "remaining",(SELECT count(*)::int FROM bingo_card_catalog) AS "total" FROM bingo_games WHERE id=$1`,
       [id],
     );
     if (!result.rowCount) throw new BadRequestException('Jugada no encontrada');
@@ -257,8 +260,8 @@ export class GamesService {
         }
       }
       const seriesResult = await this.pool.query(
-        `SELECT series_number AS "seriesNumber" FROM bingo_cards WHERE game_id=$1 AND card_number=$2`,
-        [id, cardNumber],
+        `SELECT series_number AS "seriesNumber" FROM bingo_card_catalog WHERE card_number=$1`,
+        [cardNumber],
       );
       await this.pool.query(
         `INSERT INTO bingo_winners (id,game_id,organization_id,room_id,room_name,game_public_code,game_name,game_bingo_at,prize_type,card_number,series_number,bp,bc,called_numbers,sale_id,sale_code,quantity,range_start,range_end,customer_id,customer_document,customer_name,customer_phone,customer_email,sales_point_id,sales_point_name,seller_user_id,seller_name,seller_identification) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29) ON CONFLICT (game_id,prize_type,card_number) DO UPDATE SET bp=EXCLUDED.bp,bc=EXCLUDED.bc,called_numbers=EXCLUDED.called_numbers,sale_id=COALESCE(EXCLUDED.sale_id,bingo_winners.sale_id),sale_code=COALESCE(EXCLUDED.sale_code,bingo_winners.sale_code),quantity=COALESCE(EXCLUDED.quantity,bingo_winners.quantity),range_start=COALESCE(EXCLUDED.range_start,bingo_winners.range_start),range_end=COALESCE(EXCLUDED.range_end,bingo_winners.range_end),customer_id=COALESCE(EXCLUDED.customer_id,bingo_winners.customer_id),customer_document=COALESCE(EXCLUDED.customer_document,bingo_winners.customer_document),customer_name=COALESCE(EXCLUDED.customer_name,bingo_winners.customer_name),customer_phone=COALESCE(EXCLUDED.customer_phone,bingo_winners.customer_phone),customer_email=COALESCE(EXCLUDED.customer_email,bingo_winners.customer_email),sales_point_id=COALESCE(EXCLUDED.sales_point_id,bingo_winners.sales_point_id),sales_point_name=COALESCE(EXCLUDED.sales_point_name,bingo_winners.sales_point_name),seller_user_id=COALESCE(EXCLUDED.seller_user_id,bingo_winners.seller_user_id),seller_name=COALESCE(EXCLUDED.seller_name,bingo_winners.seller_name),seller_identification=COALESCE(EXCLUDED.seller_identification,bingo_winners.seller_identification)`,
@@ -347,10 +350,26 @@ export class GamesService {
   async listCards(id: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT series_number AS "seriesNumber",card_number AS "cardNumber",grid,sold FROM bingo_cards WHERE game_id=$1 ORDER BY card_number ASC`,
+      `SELECT DISTINCT cat.series_number AS "seriesNumber",cat.card_number AS "cardNumber",cat.grid,true AS sold
+       FROM bingo_sales s
+       JOIN bingo_card_catalog cat ON cat.card_number BETWEEN s.range_start AND s.range_end
+       WHERE s.game_id=$1
+       ORDER BY cat.card_number ASC`,
       [id],
     );
     return result.rows;
+  }
+  async listWinnerCards(id: string) {
+    await this.prepare();
+    const result = await this.pool.query(
+      `SELECT w.prize_type AS "prizeType",w.card_number AS "cardNumber",cat.grid AS grid
+       FROM bingo_winners w
+       LEFT JOIN bingo_card_catalog cat ON cat.card_number=w.card_number
+       WHERE w.game_id=$1
+       ORDER BY w.prize_type ASC,w.card_number ASC`,
+      [id],
+    );
+    return result.rows.filter((row) => row.grid != null);
   }
   async activeLocalDraw(localId: string) {
     await this.prepare();
@@ -501,7 +520,7 @@ export class GamesService {
     const shift = await this.pool.query(`SELECT id FROM cashier_shifts WHERE id=$1 AND status='ABIERTA'`, [cashierShiftId]);
     if (!shift.rowCount) throw new BadRequestException('La jornada de caja no está abierta');
     const result = await this.pool.query(
-      `UPDATE bingo_games SET cards_sold=cards_sold+$1 WHERE id=$2 AND cards_sold+$1<=24000 AND now()>=sale_open_at AND now()<sale_close_at AND (sale_modes->>$3)::boolean = true AND ($3 <> 'serie' OR cards_sold % 6 = 0) AND ($3 <> 'mediaSerie' OR (cards_sold % 6 = 0 AND $1 % 6 = 0) OR (cards_sold % 6 = 3 AND $1 % 6 = 3)) RETURNING cards_sold-$1+1 AS "rangeStart",cards_sold AS "rangeEnd",card_value AS "cardValue",total_prize AS "totalPrize",name`,
+      `UPDATE bingo_games SET cards_sold=cards_sold+$1 WHERE id=$2 AND cards_sold+$1<=(SELECT count(*) FROM bingo_card_catalog) AND now()>=sale_open_at AND now()<sale_close_at AND (sale_modes->>$3)::boolean = true AND ($3 <> 'serie' OR cards_sold % 6 = 0) AND ($3 <> 'mediaSerie' OR (cards_sold % 6 = 0 AND $1 % 6 = 0) OR (cards_sold % 6 = 3 AND $1 % 6 = 3)) RETURNING cards_sold-$1+1 AS "rangeStart",cards_sold AS "rangeEnd",card_value AS "cardValue",total_prize AS "totalPrize",name`,
       [quantity, id, input.saleMode ?? 'carton'],
     );
     if (!result.rowCount)

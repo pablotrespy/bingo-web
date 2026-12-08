@@ -20,6 +20,7 @@ export class GamesController {
   @Get(':id/inventory') inventory(@Param('id') id: string) { return this.service.inventory(id); }
   @Get(':id/sales') sales(@Param('id') id: string) { return this.service.listSales(id); }
   @Get(':id/cards') cards(@Param('id') id: string) { return this.service.listCards(id); }
+  @Get(':id/winner-cards') winnerCards(@Param('id') id: string) { return this.service.listWinnerCards(id); }
   @Get(':id/winners') winners(@Param('id') id: string) { return this.service.listWinners(id); }
   @Post(':id/winners') registerWinners(@Param('id') id: string, @Body() body: { prizeType?: string; cards?: number[]; bp?: number | null; bc?: number | null; calledNumbers?: number[] }) { return this.service.registerWinners(id, body); }
   @Get(':id/draw') state(@Param('id') id: string) { return this.service.drawState(id); }

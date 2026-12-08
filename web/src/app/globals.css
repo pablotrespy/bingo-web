@@ -44,6 +44,15 @@ body {
   animation: bingo-ball-enter 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+@keyframes control-ball-transition {
+  from { opacity: 0.35; transform: scale(0.88); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.control-ball-transition {
+  animation: control-ball-transition 420ms ease-out;
+}
+
 @keyframes bingo-bounce-real {
   0% {
     transform: translateY(62px) translateX(0px) rotate(0deg) scale(0.96);

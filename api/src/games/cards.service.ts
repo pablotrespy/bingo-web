@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 
 @Injectable()
@@ -20,38 +19,19 @@ export class CardsService {
   ];
 
   async generate(gameId: string) {
-    const existing = await this.pool.query(
-      'SELECT count(*)::int AS total FROM bingo_cards WHERE game_id=$1',
+    const game = await this.pool.query(
+      'SELECT 1 FROM bingo_games WHERE id=$1',
       [gameId],
     );
+    if (!game.rowCount) throw new Error('Jugada no encontrada');
     const catalog = await this.pool.query(
       'SELECT count(*)::int AS total FROM bingo_card_catalog',
     );
     if (!catalog.rows[0].total)
       throw new Error('El catálogo de cartones está vacío');
-    if (existing.rows[0].total >= catalog.rows[0].total)
-      return { created: 0, total: existing.rows[0].total };
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await client.query(
-        `INSERT INTO bingo_cards (id,game_id,series_number,card_number,grid)
-        SELECT gen_random_uuid(), $1, series_number, card_number, grid
-        FROM bingo_card_catalog
-        ON CONFLICT (game_id,card_number) DO NOTHING`,
-        [gameId],
-      );
-      await client.query('COMMIT');
-      return {
-        created: result.rowCount ?? 0,
-        total: existing.rows[0].total + (result.rowCount ?? 0),
-      };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    // Los cartones ya no se copian por jugada: se leen del catálogo según los
+    // rangos realmente vendidos en bingo_sales.
+    return { created: 0, total: catalog.rows[0].total };
   }
 
   private seriesGrids(seed: number) {
