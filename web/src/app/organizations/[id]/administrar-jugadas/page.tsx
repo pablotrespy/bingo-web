@@ -9,6 +9,7 @@ type Local = { id: string };
 
 export default function AdministrarJugadasPage() {
   const { id } = useParams<{ id: string }>();
+  const [organizationName, setOrganizationName] = useState("");
   const [role, setRole] = useState("USUARIO");
   const [localId, setLocalId] = useState("");
   const [tab, setTab] = useState<"crear" | "lista">("crear");
@@ -23,11 +24,19 @@ export default function AdministrarJugadasPage() {
     }
 
     const token = localStorage.getItem("bingo_access_token");
-    fetch(`http://localhost:3000/locals/organization/${id}`, {
-      headers: { Authorization: `Bearer ${token ?? ""}` },
-    })
+    const headers = { Authorization: `Bearer ${token ?? ""}` };
+    fetch(`http://localhost:3000/locals/organization/${id}`, { headers })
       .then((response) => (response.ok ? response.json() : []))
       .then((locals: Local[]) => setLocalId(locals[0]?.id ?? ""));
+    fetch("http://localhost:3000/organizations", { headers })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((items: { id: string; name: string }[]) => {
+        const current = items.find((item) => item.id === id);
+        if (current) {
+          setOrganizationName(current.name);
+          localStorage.setItem("bingo_active_organization_name", current.name);
+        }
+      });
   }, [id]);
 
   useEffect(() => {
@@ -91,13 +100,16 @@ export default function AdministrarJugadasPage() {
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
       <div className="mx-auto max-w-[1600px]">
+        <div className="mb-4">
+          <p className="text-lg font-bold text-white">{organizationName || "Organización"}</p>
+        </div>
         <div className="mb-4 flex items-center justify-between">
-          <Link href={`/organizations/${id}`} className="text-sm text-cyan-300">
-            ← Volver a la organización
+          <Link href={`/organizations/${id}/operativa`} className="text-sm text-cyan-300">
+            ← Volver a Administración operativa
           </Link>
-          <div className="flex items-center gap-4">
-            <span className="text-sm text-slate-400">Administrar jugadas</span>
-          </div>
+          <Link href={`/organizations/${id}`} className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300">
+            Volver a la organización
+          </Link>
         </div>
 
         <nav className="flex flex-wrap gap-2 border-b border-slate-700 pb-3">

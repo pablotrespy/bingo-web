@@ -6,14 +6,19 @@ import { Pool } from 'pg';
 @Injectable()
 export class UsersService {
   private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  async list(organizationId?: string) {
+  private async prepare() {
     await this.pool.query(`UPDATE roles SET code='OPERA_ADMIN', name='OPERA_ADMIN' WHERE code='SUPERVISOR'`);
     await this.pool.query(`UPDATE roles SET code='LOCAL_ADMIN', name='LOCAL_ADMIN' WHERE code='SALA_ADMIN'`);
     await this.pool.query(`CREATE SEQUENCE IF NOT EXISTS user_public_code_seq START 1`);
+    await this.pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_protected boolean NOT NULL DEFAULT false`);
     await this.pool.query(`UPDATE users SET public_code=lpad(nextval('user_public_code_seq')::text,6,'0') WHERE public_code IS NULL`);
+  }
+  async list(organizationId?: string) {
+    await this.prepare();
     const result = await this.pool.query(`
       SELECT u.id, u.public_code AS "publicCode", u.full_name AS "fullName",
              u.identification, u.email, u.is_active AS "isActive",
+             u.is_protected AS "isProtected",
              o.id AS "organizationId", o.name AS "organizationName",
              r.code AS "roleCode"
       FROM users u
@@ -35,8 +40,9 @@ export class UsersService {
     if (!isPlatform && !isOrgAdmin) throw new ForbiddenException('Permiso insuficiente para administrar usuarios');
     if (!actor.sub) throw new ForbiddenException('Sesión inválida');
     if (actor.sub === id) throw new ForbiddenException('No puede cambiar el estado de su propio usuario');
+    await this.prepare();
     const target = await this.pool.query(`
-      SELECT u.id,
+      SELECT u.id,u.is_active AS "isActive",u.is_protected AS "isProtected",
              EXISTS(
                SELECT 1 FROM user_platform_roles upr
                INNER JOIN roles r ON r.id=upr.role_id
@@ -52,6 +58,7 @@ export class UsersService {
     if (!target.rowCount) throw new NotFoundException('Usuario no encontrado');
     const targetUser = target.rows[0];
     if (targetUser.isPlatformUser) throw new ForbiddenException('No se puede modificar un usuario de plataforma');
+    if (targetUser.isProtected) throw new ForbiddenException('Este usuario está protegido y no puede ser activado ni desactivado');
     if (!isPlatform) {
       const adminOrgs = await this.pool.query(`
         SELECT DISTINCT m.organization_id
@@ -66,7 +73,7 @@ export class UsersService {
     }
     const result = await this.pool.query(`
       UPDATE users SET is_active=$2, updated_at=now() WHERE id=$1
-      RETURNING id, public_code AS "publicCode", full_name AS "fullName", email, is_active AS "isActive"
+      RETURNING id, public_code AS "publicCode", full_name AS "fullName", email, is_active AS "isActive", is_protected AS "isProtected"
     `, [id, isActive]);
     return result.rows[0];
   }

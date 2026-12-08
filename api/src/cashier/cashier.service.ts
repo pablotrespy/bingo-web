@@ -96,8 +96,8 @@ export class CashierService {
     if (!from || !to) throw new BadRequestException('Fecha inicial y fecha final son obligatorias');
     const seller = identification?.trim();
     const result = await this.pool.query(`
-      SELECT bs.sale_code AS "saleId", bs.customer_document AS "buyerDocument",
-             g.public_code AS "gamePublicCode", g.name AS "gameName", bs.quantity,
+      SELECT bs.sale_code AS "saleId", bs.customer_document AS "buyerDocument", bs.sale_mode AS "saleMode",
+             g.public_code AS "gamePublicCode", g.name AS "gameName", g.bingo_at AS "bingoAt", bs.quantity,
              bs.range_start AS "rangeStart", bs.range_end AS "rangeEnd",
              (bs.quantity*g.card_value)::numeric AS amount, bs.created_at AS "createdAt",
              u.full_name AS "sellerName", u.identification AS identification,
@@ -119,6 +119,15 @@ export class CashierService {
     const sellers = [...new Set(result.rows.map((row) => row.sellerName).filter(Boolean))];
     return { from, to, identification: seller ?? '', sellerName: sellers.length === 1 ? sellers[0] : null, localName: result.rows[0]?.localName ?? null, sales: result.rows, total };
   }
+  async ticket(saleCode: string) {
+    await this.prepare();
+    const sale = await this.pool.query(`SELECT bs.sale_code AS "saleId",bs.customer_document AS "document",bs.quantity,bs.range_start AS "rangeStart",bs.range_end AS "rangeEnd",bs.sale_mode AS "saleMode",bs.created_at AS "createdAt",g.id AS "gameId",g.public_code AS "gamePublicCode",g.name AS "gameName",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt" FROM bingo_sales bs JOIN bingo_games g ON g.id=bs.game_id WHERE bs.sale_code=$1`, [saleCode]);
+    if (!sale.rowCount) throw new BadRequestException('Venta no encontrada');
+    const row = sale.rows[0];
+    const limit = row.saleMode === 'serie' ? 6 : Math.min(5, Number(row.quantity));
+    const cards = await this.pool.query(`SELECT card_number AS "cardNumber",series_number AS "seriesNumber",grid FROM bingo_card_catalog WHERE card_number BETWEEN $1 AND $2 ORDER BY card_number ASC LIMIT $3`, [row.rangeStart, row.rangeEnd, limit]);
+    return { ...row, cards: cards.rows };
+  }
 
   async detailBySalesPoint(salesPointId: string, from: string, to: string, identification: string | undefined, actor: { sub?: string; roles?: string[] }) {
     await this.prepare();
@@ -130,8 +139,8 @@ export class CashierService {
     }
     const seller = identification?.trim();
     const result = await this.pool.query(`
-      SELECT bs.sale_code AS "saleId", bs.customer_document AS "buyerDocument",
-             g.public_code AS "gamePublicCode", g.name AS "gameName", bs.quantity,
+      SELECT bs.sale_code AS "saleId", bs.customer_document AS "buyerDocument", bs.sale_mode AS "saleMode",
+             g.public_code AS "gamePublicCode", g.name AS "gameName", g.bingo_at AS "bingoAt", bs.quantity,
              bs.range_start AS "rangeStart", bs.range_end AS "rangeEnd",
              (bs.quantity*g.card_value)::numeric AS amount, bs.created_at AS "createdAt",
              u.full_name AS "sellerName", u.identification AS identification,

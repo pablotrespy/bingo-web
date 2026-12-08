@@ -3,11 +3,15 @@
 import { useEffect, useState } from "react";
 
 import Link from "next/link";
+import Pagination from "@/components/Pagination";
+import { useAutoPageSize } from "@/lib/use-auto-page-size";
 
 export default function OrganizationsPage() {
   const [organizations, setOrganizations] = useState<Array<{ id: string; publicCode?: string; name: string; legalName?: string; status: string }>>([]);
   const [message, setMessage] = useState("");
   const [currentUser, setCurrentUser] = useState("");
+  const [page, setPage] = useState(1);
+  const { ref: listRef, pageSize } = useAutoPageSize<HTMLDivElement>({ total: organizations.length, rowSelector: "[role=link]" });
   function authHeaders(contentType?: string): HeadersInit {
     const token = localStorage.getItem("bingo_access_token");
     return {
@@ -28,6 +32,11 @@ export default function OrganizationsPage() {
       return response.json();
     }).then(setOrganizations).catch(() => setOrganizations([]));
   }, []);
+  const pageCount = Math.max(1, Math.ceil(organizations.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleOrganizations = organizations.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const rangeFrom = organizations.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const rangeTo = Math.min(currentPage * pageSize, organizations.length);
   return (
     <main className="min-h-screen bg-slate-950 text-white">
       <header className="border-b border-slate-800 bg-slate-900/80">
@@ -55,7 +64,8 @@ export default function OrganizationsPage() {
             <span>ID</span><span>Organización</span><span>Estado</span><span className="text-right">Acciones</span>
           </div>
           {message && <div className="border-b border-amber-400/30 bg-amber-400/10 px-6 py-3 text-sm text-amber-200">{message}</div>}
-          {organizations.length === 0 ? <div className="px-6 py-14 text-center text-sm text-slate-500">No hay organizaciones registradas todavía.</div> : organizations.map((organization) => (
+          <div ref={listRef}>
+          {organizations.length === 0 ? <div className="px-6 py-14 text-center text-sm text-slate-500">No hay organizaciones registradas todavía.</div> : visibleOrganizations.map((organization) => (
             <div role="link" tabIndex={0} onClick={() => { window.location.href = `/organizations/${organization.id}`; }} onKeyDown={(event) => { if (event.key === "Enter") window.location.href = `/organizations/${organization.id}`; }} key={organization.id} className="grid cursor-pointer grid-cols-[1fr_1.5fr_1fr_1.2fr] items-center gap-4 border-b border-slate-800 px-6 py-5 text-sm transition hover:bg-slate-800/60 last:border-b-0">
               <span className="font-mono text-sm font-semibold text-cyan-300">{organization.publicCode ?? "—"}</span>
               <span className="font-medium text-slate-200">{organization.name}</span>
@@ -63,6 +73,19 @@ export default function OrganizationsPage() {
               <span className="flex justify-end gap-2"><Link onClick={(event) => event.stopPropagation()} href={`/organizations/${organization.id}/edit`} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-cyan-400">Editar</Link>{organization.status === "ACTIVE" ? <button onClick={(event) => { event.stopPropagation(); changeStatus(organization.id, "INACTIVE"); }} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-amber-400">Desactivar</button> : <button onClick={(event) => { event.stopPropagation(); changeStatus(organization.id, "ACTIVE"); }} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-cyan-400">Activar</button>}</span>
             </div>
           ))}
+          </div>
+          {organizations.length > 0 && (
+            <Pagination
+              page={currentPage}
+              pageCount={pageCount}
+              from={rangeFrom}
+              to={rangeTo}
+              total={organizations.length}
+              onPageChange={setPage}
+              itemLabel="organizaciones"
+              className="px-6"
+            />
+          )}
         </section>
       </div>
     </main>

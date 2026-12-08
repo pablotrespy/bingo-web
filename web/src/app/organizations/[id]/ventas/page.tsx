@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
+import Pagination from "@/components/Pagination";
+import { useAutoPageSize } from "@/lib/use-auto-page-size";
 
 type SalesPoint = {
   id: string;
@@ -46,6 +48,8 @@ export default function OrganizationSalesPage() {
   const [address, setAddress] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [message, setMessage] = useState("");
+  const [page, setPage] = useState(1);
+  const { ref: tableRef, pageSize } = useAutoPageSize<HTMLDivElement>({ total: points.length });
 
   const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("bingo_access_token") ?? ""}` });
 
@@ -195,6 +199,11 @@ export default function OrganizationSalesPage() {
   };
 
   const nextId = String(points.length + 1).padStart(6, "0");
+  const pageCount = Math.max(1, Math.ceil(points.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visiblePoints = points.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const rangeFrom = points.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const rangeTo = Math.min(currentPage * pageSize, points.length);
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
@@ -227,19 +236,31 @@ export default function OrganizationSalesPage() {
         </section>
 
         <section className="mt-6 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-          <div className="overflow-x-auto">
+          <div ref={tableRef} className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-950 text-xs uppercase text-slate-400">
                 <tr><th className="px-6 py-4">Id</th><th className="px-6 py-4">Nombre</th><th className="px-6 py-4">Organización</th><th className="px-6 py-4">Estado</th><th className="px-6 py-4">Salas asignadas</th><th className="px-6 py-4">Dirección</th><th className="px-6 py-4">Acciones</th></tr>
               </thead>
               <tbody>
-                {points.length === 0 ? <tr><td colSpan={7} className="px-6 py-12 text-center text-slate-500">No hay puntos de venta registrados todavía.</td></tr> : points.map((point) => {
+                {points.length === 0 ? <tr><td colSpan={7} className="px-6 py-12 text-center text-slate-500">No hay puntos de venta registrados todavía.</td></tr> : visiblePoints.map((point) => {
                   const assignedNames = (assignedRooms[point.id] ?? []).map((roomId) => rooms.find((room) => room.id === roomId)?.name).filter(Boolean);
                   return <tr key={point.id} className="border-t border-slate-800"><td className="px-6 py-4 font-mono text-cyan-300">{point.publicCode ?? point.id}</td><td className="px-6 py-4">{point.name ?? "—"}</td><td className="px-6 py-4">{organizationName || "—"}</td><td className={`px-6 py-4 font-semibold ${point.isActive === false ? "text-rose-300" : "text-cyan-300"}`}>{point.isActive === false ? "INACTIVO" : "ACTIVO"}</td><td className="px-6 py-4">{assignedNames.length ? assignedNames.join(", ") : "—"}</td><td className="px-6 py-4">{point.address ?? "—"}</td><td className="px-6 py-4"><div className="flex flex-wrap gap-2"><Link href={`/organizations/${params.id}/puntos-venta/${point.id}/ventas-caja`} className="rounded-md bg-cyan-400 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-300">Vender</Link>{canAssign && <><button type="button" onClick={() => openEdit(point)} className="rounded-md border border-cyan-400/50 px-3 py-1 text-xs font-semibold text-cyan-300 hover:bg-cyan-400/10">Editar</button><button type="button" onClick={() => openAssign(point)} className="rounded-md border border-slate-600 px-3 py-1 text-xs text-slate-300 hover:border-cyan-400">Asignar salas</button></>}</div></td></tr>;
                 })}
               </tbody>
             </table>
           </div>
+          {points.length > 0 && (
+            <Pagination
+              page={currentPage}
+              pageCount={pageCount}
+              from={rangeFrom}
+              to={rangeTo}
+              total={points.length}
+              onPageChange={setPage}
+              itemLabel="puntos de venta"
+              className="px-6"
+            />
+          )}
         </section>
       </div>
 

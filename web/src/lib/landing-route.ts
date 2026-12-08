@@ -28,12 +28,18 @@ const salesPointPath = (user: AuthUserForRouting) => {
   return `/organizations/${organizationId}/puntos-venta/${salesPointId}/ventas-caja`;
 };
 
+const organizationAdminPath = (user: AuthUserForRouting) => {
+  if (!user.organizationId) return null;
+  if (!roleCodes(user).some((role) => ["ORG_ADMIN", "OPERA_ADMIN", "LOCAL_ADMIN"].includes(role))) return null;
+  return `/organizations/${encodeURIComponent(user.organizationId)}`;
+};
+
 /** Destino después de autenticar, respetando el cambio de contraseña obligatorio. */
 export const landingPath = (user: AuthUserForRouting) => {
   if (user.mustChangePassword) return "/change-password";
-  return salesPointPath(user) ?? "/dashboard";
+  return salesPointPath(user) ?? organizationAdminPath(user) ?? "/dashboard";
 };
 
 /** Destino después de guardar una contraseña temporal. */
 export const afterPasswordPath = (user: AuthUserForRouting) =>
-  salesPointPath(user) ?? "/dashboard";
+  salesPointPath(user) ?? organizationAdminPath(user) ?? "/dashboard";

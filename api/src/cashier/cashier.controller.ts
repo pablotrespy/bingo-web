@@ -19,6 +19,7 @@ export class CashierController {
   @Post('locals/:localId/shifts') open(@Param('localId') localId: string, @Req() req: Request) { return this.service.open(localId, authOf(req).sub); }
   @Get('locals/:localId/shifts/current') current(@Param('localId') localId: string, @Req() req: Request) { return this.service.current(localId, authOf(req).sub); }
   @Get('locals/:localId/sales/detail') detail(@Param('localId') localId: string, @Query('from') from: string, @Query('to') to: string, @Query('identification') identification?: string) { return this.service.detail(localId, from, to, identification); }
+  @Get('sales/:saleCode/ticket') ticket(@Param('saleCode') saleCode: string) { return this.service.ticket(saleCode); }
   @Post('sales-points/shifts') openSalesPoint(@Req() req: Request) { return this.service.openAtSalesPoint(authOf(req).sub); }
   @Get('sales-points/shifts/current') currentSalesPoint(@Req() req: Request) { return this.service.currentAtSalesPoint(authOf(req).sub); }
   @Get('sales-points/:salesPointId/sales/detail') detailSalesPoint(@Param('salesPointId') salesPointId: string, @Query('from') from: string, @Query('to') to: string, @Query('identification') identification: string | undefined, @Req() req: Request) { return this.service.detailBySalesPoint(salesPointId, from, to, identification, authOf(req)); }

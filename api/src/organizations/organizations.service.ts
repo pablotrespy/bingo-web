@@ -16,17 +16,6 @@ export class OrganizationsService {
     return result.rows;
   }
 
-  async listPublic() {
-    await this.ensurePublicCodes();
-    const result = await this.pool.query(
-      `SELECT id, public_code AS "publicCode", name
-       FROM organizations
-       WHERE status = 'ACTIVE' AND public_code IS NOT NULL
-       ORDER BY public_code`,
-    );
-    return result.rows;
-  }
-
   async mine(userId: string) {
     const result = await this.pool.query(`SELECT o.id, o.public_code AS "publicCode", o.name, o.legal_name AS "legalName", o.status FROM organizations o INNER JOIN memberships m ON m.organization_id=o.id WHERE m.user_id=$1 AND m.status='ACTIVE' ORDER BY o.created_at ASC`, [userId]);
     return result.rows;

@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import Pagination from "@/components/Pagination";
+import { useAutoPageSize } from "@/lib/use-auto-page-size";
 
 type UserRow = {
   id: string;
@@ -10,6 +12,7 @@ type UserRow = {
   identification?: string;
   email: string;
   isActive: boolean;
+  isProtected?: boolean;
   roleCode?: string;
   organizationName?: string;
 };
@@ -23,6 +26,8 @@ export default function UsersPage() {
   const [confirming, setConfirming] = useState<{ user: UserRow; next: boolean } | null>(null);
   const [busyId, setBusyId] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
+  const [page, setPage] = useState(1);
+  const { ref: tableRef, pageSize } = useAutoPageSize<HTMLDivElement>({ total: users.length, rowSelector: "[data-row]" });
   useEffect(() => { const token = window.localStorage.getItem("bingo_access_token"); const storedUser = window.localStorage.getItem("bingo_user"); const orgId = new URLSearchParams(window.location.search).get("organizationId") ?? ""; setOrganizationId(orgId); if (storedUser) { try { setSessionUser(JSON.parse(storedUser)); } catch { setSessionUser({}); } } fetch(`http://localhost:3000/users${orgId ? `?organizationId=${encodeURIComponent(orgId)}` : ""}`, { headers: { Authorization: `Bearer ${token ?? ""}` } }).then((r) => r.ok ? r.json() : []).then(setUsers); }, []);
   const roleCodes = (sessionUser.roles ?? []).map((role) => typeof role === "string" ? role : role.code ?? "");
   const currentRole = roleCodes[0] || "USUARIO";
@@ -41,6 +46,11 @@ export default function UsersPage() {
     setUsers((items) => items.map((item) => item.id === user.id ? { ...item, isActive: next } : item));
     setStatusMessage(next ? "Usuario activado correctamente" : "Usuario desactivado correctamente");
   };
+  const pageCount = Math.max(1, Math.ceil(users.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const visibleUsers = users.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const rangeFrom = users.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const rangeTo = Math.min(currentPage * pageSize, users.length);
   return (
     <main className="min-h-screen bg-slate-950 text-white">
       <header className="border-b border-slate-800 bg-slate-900/80">
@@ -66,14 +76,26 @@ export default function UsersPage() {
         {statusMessage && <p className="mt-6 rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-3 text-sm text-cyan-200">{statusMessage}</p>}
 
         <section className="mt-8 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-          <div className="overflow-x-auto">
+          <div ref={tableRef} className="overflow-x-auto">
             <div className="min-w-[1100px]">
-              <div className={`${rowGrid} border-b border-slate-800 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500`}>
+              <div data-header className={`${rowGrid} border-b border-slate-800 py-4 text-xs font-semibold uppercase tracking-wider text-slate-500`}>
                 <span>ID</span><span>Nombre</span><span>Organización</span><span>C.C.</span><span>Usuario</span><span>Estado</span><span>Rol</span><span className="text-right">Acciones</span>
               </div>
-              {users.length === 0 ? <div className="px-6 py-14 text-center text-sm text-slate-500">No hay usuarios registrados todavía.</div> : users.map((user) => <div key={user.id} className={`${rowGrid} border-b border-slate-800 py-5 text-sm`}><span className="font-mono text-sm font-semibold text-cyan-300">{user.publicCode ?? "—"}</span><span>{user.fullName}</span><span className="text-slate-300">{user.organizationName ?? "—"}</span><span>{user.identification ?? "—"}</span><span className="truncate" title={user.email}>{user.email}</span><span className={user.isActive ? "text-cyan-300" : "text-rose-300"}>{user.isActive ? "ACTIVO" : "INACTIVO"}</span><span className="text-xs text-slate-400">{user.roleCode ?? "—"}</span><span className="text-right">{canManageStatus && user.id !== sessionUser.id ? <button type="button" onClick={() => setConfirming({ user, next: !user.isActive })} disabled={busyId === user.id} className={`rounded-md border px-3 py-1 text-xs disabled:opacity-50 ${user.isActive ? "border-rose-400/50 bg-rose-400/10 text-rose-300 hover:bg-rose-400/20" : "border-cyan-400/50 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20"}`}>{busyId === user.id ? "Guardando..." : user.isActive ? "Desactivar" : "Activar"}</button> : <span className="text-xs text-slate-500">—</span>}</span></div>)}
+              {users.length === 0 ? <div className="px-6 py-14 text-center text-sm text-slate-500">No hay usuarios registrados todavía.</div> : visibleUsers.map((user) => <div key={user.id} data-row className={`${rowGrid} border-b border-slate-800 py-5 text-sm`}><span className="font-mono text-sm font-semibold text-cyan-300">{user.publicCode ?? "—"}</span><span>{user.fullName}</span><span className="text-slate-300">{user.organizationName ?? "—"}</span><span>{user.identification ?? "—"}</span><span className="truncate" title={user.email}>{user.email}</span><span className={user.isActive ? "text-cyan-300" : "text-rose-300"}>{user.isActive ? "ACTIVO" : "INACTIVO"}</span><span className="text-xs text-slate-400">{user.roleCode ?? "—"}</span><span className="text-right">{canManageStatus && user.id !== sessionUser.id && !user.isProtected ? <button type="button" onClick={() => setConfirming({ user, next: !user.isActive })} disabled={busyId === user.id} className={`rounded-md border px-3 py-1 text-xs disabled:opacity-50 ${user.isActive ? "border-rose-400/50 bg-rose-400/10 text-rose-300 hover:bg-rose-400/20" : "border-cyan-400/50 bg-cyan-400/10 text-cyan-300 hover:bg-cyan-400/20"}`}>{busyId === user.id ? "Guardando..." : user.isActive ? "Desactivar" : "Activar"}</button> : <span className="text-xs text-slate-500">{user.isProtected ? "Protegido" : "—"}</span>}</span></div>)}
             </div>
           </div>
+          {users.length > 0 && (
+            <Pagination
+              page={currentPage}
+              pageCount={pageCount}
+              from={rangeFrom}
+              to={rangeTo}
+              total={users.length}
+              onPageChange={setPage}
+              itemLabel="usuarios"
+              className="px-6"
+            />
+          )}
         </section>
       </div>
 

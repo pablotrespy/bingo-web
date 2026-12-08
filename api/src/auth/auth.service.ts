@@ -27,7 +27,13 @@ export class AuthService {
         u.is_active,
         u.must_change_password,
         u.sales_point_id,
-        sp.organization_id AS "organizationId",
+        COALESCE(sp.organization_id, (
+          SELECT m.organization_id
+          FROM memberships m
+          WHERE m.user_id = u.id
+          ORDER BY m.created_at ASC
+          LIMIT 1
+        )) AS "organizationId",
         COALESCE(
           ARRAY(
             SELECT DISTINCT r.code
