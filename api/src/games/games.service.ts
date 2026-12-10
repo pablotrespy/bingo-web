@@ -373,23 +373,54 @@ export class GamesService {
   }
   async activeLocalDraw(localId: string) {
     await this.prepare();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId)) return null;
     const result = await this.pool.query(
-      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE r.local_id=$1 AND COALESCE(d.finished,false)=false AND (COALESCE(d.started,false)=true OR d.updated_at IS NOT NULL) ORDER BY d.started DESC NULLS LAST,d.updated_at DESC NULLS LAST,g.bingo_at ASC LIMIT 1`,
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE r.local_id=$1 AND COALESCE(d.finished,false)=false AND (COALESCE(d.started,false)=true OR d.updated_at IS NOT NULL) ORDER BY d.updated_at DESC NULLS LAST,d.started DESC NULLS LAST,g.bingo_at ASC LIMIT 1`,
       [localId],
     );
     return result.rows[0] ?? null;
   }
   async localLastFinishedDraw(localId: string) {
     await this.prepare();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId)) return null;
     const result = await this.pool.query(
       `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id JOIN bingo_draws d ON d.game_id=g.id WHERE r.local_id=$1 AND COALESCE(d.finished,false)=true AND d.updated_at > now() - interval '30 minutes' ORDER BY d.updated_at DESC LIMIT 1`,
       [localId],
     );
     return result.rows[0] ?? null;
   }
+  async activeRoomDraw(roomId: string) {
+    await this.prepare();
+    const result = await this.pool.query(
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE r.id=$1 AND COALESCE(d.finished,false)=false AND (COALESCE(d.started,false)=true OR d.updated_at IS NOT NULL) ORDER BY d.updated_at DESC NULLS LAST,d.started DESC NULLS LAST,g.bingo_at ASC LIMIT 1`,
+      [roomId],
+    );
+    return result.rows[0] ?? null;
+  }
+  async roomLastFinishedDraw(roomId: string) {
+    await this.prepare();
+    const result = await this.pool.query(
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id JOIN bingo_draws d ON d.game_id=g.id WHERE r.id=$1 AND COALESCE(d.finished,false)=true AND d.updated_at > now() - interval '30 minutes' ORDER BY d.updated_at DESC LIMIT 1`,
+      [roomId],
+    );
+    return result.rows[0] ?? null;
+  }
   async selectLocalDraw(localId: string, gameId?: string) {
     await this.prepare();
     if (!gameId) throw new BadRequestException('La jugada es obligatoria');
+    const isVirtual = localId === 'virtual' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId);
+    if (isVirtual) {
+      const game = await this.pool.query(
+        `SELECT g.id,r.id AS "roomId" FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1 AND r.local_id IS NULL`,
+        [gameId],
+      );
+      if (!game.rowCount) throw new BadRequestException('La jugada no pertenece a una sala virtual');
+      await this.pool.query(
+        `INSERT INTO bingo_draws (game_id,started,finished,current,called_numbers,updated_at) VALUES ($1,false,false,NULL,'[]'::jsonb,now()) ON CONFLICT (game_id) DO UPDATE SET finished=false,updated_at=now()`,
+        [gameId],
+      );
+      return this.activeRoomDraw(String(game.rows[0].roomId));
+    }
     const game = await this.pool.query(`SELECT g.id FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1 AND r.local_id=$2`, [gameId, localId]);
     if (!game.rowCount) throw new BadRequestException('La jugada no pertenece a la sala');
     await this.pool.query(`INSERT INTO bingo_draws (game_id,started,finished,current,called_numbers,updated_at) VALUES ($1,false,false,NULL,'[]'::jsonb,now()) ON CONFLICT (game_id) DO UPDATE SET finished=false,updated_at=now()`, [gameId]);

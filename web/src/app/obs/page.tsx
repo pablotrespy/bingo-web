@@ -7,6 +7,7 @@ export default async function ObsPage({
 }) {
   const params = await searchParams;
   const localId = typeof params.local === "string" ? params.local : "";
+  const roomId = typeof params.room === "string" ? params.room : "";
   const token = typeof params.token === "string" ? params.token : "";
-  return <ObsView localId={localId} token={token} />;
+  return <ObsView localId={localId} roomId={roomId} token={token} />;
 }

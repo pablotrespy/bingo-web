@@ -5,6 +5,14 @@ import NeumaticBallMachine from "../organizations/[id]/locals/[localId]/tablero/
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 
+const OBS_AUDIO_BASE = "/audio/obs";
+const numberClip = (number: number) =>
+  `${OBS_AUDIO_BASE}/n${String(number).padStart(2, "0")}.wav`;
+const LINE_CLIP = `${OBS_AUDIO_BASE}/linea.wav`;
+const BINGO_CLIP = `${OBS_AUDIO_BASE}/bingo.wav`;
+const FINISHED_CLIP = `${OBS_AUDIO_BASE}/finalizado.wav`;
+const SEGUIMOS_CLIP = `${OBS_AUDIO_BASE}/seguimos.wav`;
+
 const BALL_MAX = 42;
 const BALL_MIN = 28;
 const GAP = 4;
@@ -75,6 +83,89 @@ type ObsState = {
 
 type Overlay = { kind: "winner" | "result"; gameId: string } | null;
 type Stage = { gameId: string; stage: "idle" | "winner" | "result" | "done" };
+
+// Reproduce los audios de la vista OBS de a uno, para que los anuncios no se
+// pisen entre sí (balota nueva justo cuando suena línea/bingo/fin).
+class ObsAudioQueue {
+  private queue: string[] = [];
+  private cache = new Map<string, HTMLAudioElement>();
+  private playing = false;
+  private blocked = false;
+
+  play(urls: string[]) {
+    const valid = urls.filter(Boolean);
+    if (!valid.length) return;
+    this.queue.push(...valid);
+    this.next();
+  }
+
+  // Los navegadores comunes bloquean el autoplay hasta un clic; OBS no.
+  resume() {
+    if (!this.blocked) return;
+    this.blocked = false;
+    this.next();
+  }
+
+  private element(url: string) {
+    let element = this.cache.get(url);
+    if (!element) {
+      element = new Audio(url);
+      element.preload = "auto";
+      element.volume = 1;
+      this.cache.set(url, element);
+    }
+    return element;
+  }
+
+  private next() {
+    if (this.playing || this.blocked) return;
+    const url = this.queue.shift();
+    if (!url) return;
+    const element = this.element(url);
+    this.playing = true;
+    let settled = false;
+    let watchdog: number | null = null;
+    const release = () => {
+      if (settled) return;
+      settled = true;
+      if (watchdog !== null) window.clearTimeout(watchdog);
+      element.onended = null;
+      element.onerror = null;
+      this.playing = false;
+      this.next();
+    };
+    element.onended = release;
+    element.onerror = release;
+    watchdog = window.setTimeout(release, 10000);
+    try {
+      element.currentTime = 0;
+    } catch {
+      // El elemento puede no admitir seek antes de cargar; no es bloqueante.
+    }
+    const result = element.play();
+    if (result && typeof result.catch === "function") {
+      result.catch((error: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (watchdog !== null) window.clearTimeout(watchdog);
+        element.onended = null;
+        element.onerror = null;
+        this.playing = false;
+        if (
+          typeof DOMException !== "undefined" &&
+          error instanceof DOMException &&
+          error.name === "NotAllowedError"
+        ) {
+          // Autoplay bloqueado: se reintenta con el primer clic/tecla.
+          this.blocked = true;
+          this.queue.unshift(url);
+        } else {
+          this.next();
+        }
+      });
+    }
+  }
+}
 
 function computeTubeLayout(
   count: number,
@@ -253,9 +344,11 @@ function ResultCardGrid({
 
 export default function ObsView({
   localId,
+  roomId,
   token,
 }: {
   localId: string;
+  roomId: string;
   token: string;
 }) {
   const [state, setState] = useState<ObsState | null>(null);
@@ -275,20 +368,46 @@ export default function ObsView({
   const latestStateRef = useRef<ObsState | null>(null);
   latestStateRef.current = state;
 
+  const audioRef = useRef<ObsAudioQueue | null>(null);
+  const getAudio = () => {
+    if (!audioRef.current) audioRef.current = new ObsAudioQueue();
+    return audioRef.current;
+  };
+  const audioTrackerRef = useRef<{
+    gameId: string | null;
+    count: number;
+    line: boolean;
+    bingo: boolean;
+    finished: boolean;
+  }>({ gameId: null, count: 0, line: false, bingo: false, finished: false });
+
   useEffect(() => {
-    if (!localId || !token) {
+    const audio = getAudio();
+    const unlock = () => audio.resume();
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+    // getAudio usa una ref estable; solo se registra una vez.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if ((!localId && !roomId) || !token) {
       setError(
-        "Faltan parámetros en la URL. Usa /obs?local=ID_DE_SALA&token=TOKEN",
+        "Faltan parámetros en la URL. Usa /obs?room=ID_DE_SALA&token=TOKEN (o local=ID_DE_LOCAL para salas físicas).",
       );
       return;
     }
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await fetch(
-          `${API_URL}/obs/local/${encodeURIComponent(localId)}?token=${encodeURIComponent(token)}`,
-          { cache: "no-store" },
-        );
+        const endpoint = roomId
+          ? `${API_URL}/obs/room/${encodeURIComponent(roomId)}?token=${encodeURIComponent(token)}`
+          : `${API_URL}/obs/local/${encodeURIComponent(localId)}?token=${encodeURIComponent(token)}`;
+        const response = await fetch(endpoint, { cache: "no-store" });
         if (!response.ok) {
           if (!cancelled) {
             setError(
@@ -313,7 +432,7 @@ export default function ObsView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [localId, token]);
+  }, [localId, roomId, token]);
 
   useEffect(() => {
     const element = sectionRef.current;
@@ -329,6 +448,7 @@ export default function ObsView({
   const game = state?.game ?? null;
   const draw = state?.draw ?? null;
   const finished = Boolean(state?.finished);
+  const boardGame = finished ? null : game;
   const called = finished ? [] : (draw?.calledNumbers ?? []);
   const current = finished ? null : (draw?.current ?? null);
   const lineDone =
@@ -436,6 +556,69 @@ export default function ObsView({
   }, [sectionGameId, finished, called.length, bingoSolved, winners.length]);
 
   useEffect(() => {
+    const audio = getAudio();
+    const tracker = audioTrackerRef.current;
+    if (!sectionGameId) {
+      tracker.gameId = null;
+      tracker.count = 0;
+      tracker.line = false;
+      tracker.bingo = false;
+      tracker.finished = false;
+      return;
+    }
+    if (tracker.gameId !== sectionGameId) {
+      // Jugada nueva (o primera carga de OBS): no repetir lo que ya estaba.
+      tracker.gameId = sectionGameId;
+      tracker.count = called.length;
+      tracker.line = lineDone;
+      tracker.bingo = bingoSolved;
+      tracker.finished = finished;
+      return;
+    }
+    if (finished) {
+      if (!tracker.finished) {
+        tracker.finished = true;
+        if (tracker.count > 0 || bingoSolved || winners.length > 0) {
+          audio.play([FINISHED_CLIP]);
+        }
+        tracker.count = 0;
+        tracker.line = false;
+        tracker.bingo = false;
+      }
+      return;
+    }
+    if (tracker.finished) {
+      // Se reanudó o se volvió a cargar la misma jugada: tomar como base.
+      tracker.finished = false;
+      tracker.count = called.length;
+      tracker.line = lineDone;
+      tracker.bingo = bingoSolved;
+      return;
+    }
+    if (called.length < tracker.count) {
+      // Se reinició el bolillero: no anunciar lo que ya no está.
+      tracker.count = called.length;
+      tracker.line = lineDone;
+      tracker.bingo = bingoSolved;
+      return;
+    }
+    if (called.length > tracker.count) {
+      const fresh = called.slice(tracker.count);
+      tracker.count = called.length;
+      audio.play(fresh.map(numberClip));
+    }
+    if (lineDone && !tracker.line) {
+      tracker.line = true;
+      audio.play(bingoSolved ? [LINE_CLIP] : [LINE_CLIP, SEGUIMOS_CLIP]);
+    }
+    if (bingoSolved && !tracker.bingo) {
+      tracker.bingo = true;
+      audio.play([BINGO_CLIP]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sectionGameId, finished, called.length, lineDone, bingoSolved, winners.length]);
+
+  useEffect(() => {
     if (overlay?.kind !== "winner") return;
     const snapshot = latestStateRef.current;
     const bingo = (snapshot?.winners ?? []).filter(
@@ -512,7 +695,7 @@ export default function ObsView({
       5000,
     );
     return () => window.clearInterval(timer);
-  }, [drawStarted]);
+  }, [drawStarted, boardGame?.id]);
 
   const tubeBalls = useMemo(
     () => called.slice(-8).reverse(),
@@ -527,7 +710,7 @@ export default function ObsView({
     : 2 * (BALL_MAX + GAP) - GAP + VPAD * 2;
 
   const phase = finished
-    ? "BINGO FINALIZADO"
+    ? null
     : lineDone
       ? "Jugando a Bingo"
       : drawStarted
@@ -711,9 +894,9 @@ export default function ObsView({
           className="relative overflow-hidden rounded-2xl border-2 border-slate-400 bg-slate-900 p-4 pt-40 pr-24 shadow-none sm:p-6 sm:pt-44 sm:pr-[168px]"
         >
           <div className="pointer-events-none absolute right-16 top-4 z-30 text-right">
-            {game?.bingoAt && (
+            {boardGame?.bingoAt && (
               <p className="text-2xl font-black text-cyan-300">
-                {formatDate(game.bingoAt)} - {formatTime(game.bingoAt)}
+                {formatDate(boardGame.bingoAt)} - {formatTime(boardGame.bingoAt)}
               </p>
             )}
             {phase && (
@@ -753,8 +936,8 @@ export default function ObsView({
                       PREMIO BINGO
                     </p>
                     <p className="mt-1 text-5xl font-black text-red-500 sm:text-6xl">
-                      {game?.bingoPrize != null
-                        ? `$ ${formatMoney(game.bingoPrize)}`
+                      {boardGame?.bingoPrize != null
+                        ? `$ ${formatMoney(boardGame.bingoPrize)}`
                         : "$ --"}
                     </p>
                   </div>
@@ -764,8 +947,8 @@ export default function ObsView({
                       PREMIO LÍNEA
                     </p>
                     <p className="mt-1 text-5xl font-black text-red-500 sm:text-6xl">
-                      {game?.linePrize != null
-                        ? `$ ${formatMoney(game.linePrize)}`
+                      {boardGame?.linePrize != null
+                        ? `$ ${formatMoney(boardGame.linePrize)}`
                         : "$ --"}
                     </p>
                   </div>
@@ -793,9 +976,9 @@ export default function ObsView({
 
           <div className="grid gap-3 lg:grid-cols-[260px_1fr] min-[1800px]:grid-cols-[340px_1fr]">
             <aside className="order-first flex translate-x-0 flex-col items-center gap-3 pt-12 lg:items-center">
-              <NeumaticBallMachine active={Boolean(game)} current={current} />
+              <NeumaticBallMachine active={drawStarted} current={current} />
               <div className="mt-1 w-[240px] max-w-[240px] rounded-xl border border-slate-500 bg-[#0b1f3a] px-0 py-1 text-center font-sans text-3xl font-black leading-tight tracking-tight whitespace-nowrap text-amber-400">
-                {game?.roomName ?? ""}
+                {boardGame?.roomName ?? ""}
               </div>
             </aside>
             <div className="grid grid-cols-10 gap-0 overflow-hidden rounded-xl border-2 border-slate-300 bg-black">

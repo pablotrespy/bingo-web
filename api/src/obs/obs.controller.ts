@@ -9,4 +9,9 @@ export class ObsController {
   local(@Param('localId') localId: string, @Query('token') token?: string) {
     return this.service.localState(localId, token ?? '');
   }
+
+  @Get('room/:roomId')
+  room(@Param('roomId') roomId: string, @Query('token') token?: string) {
+    return this.service.roomState(roomId, token ?? '');
+  }
 }

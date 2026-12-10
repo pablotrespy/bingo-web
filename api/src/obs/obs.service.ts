@@ -60,21 +60,33 @@ export class ObsService {
         draw: null,
         winners: [],
         winnerCards: [],
-        notice:
-          'La vista OBS requiere una sala real. La sala virtual no se puede transmitir.',
+        notice: 'La vista OBS requiere una sala real.',
       };
     }
     const active = await this.games.activeLocalDraw(localId);
     if (active && this.isLive(active)) return this.compose(active, false);
     const lastFinished = await this.games.localLastFinishedDraw(localId);
     if (lastFinished) return this.compose(lastFinished, true);
-    return {
-      finished: false,
-      game: null,
-      draw: null,
-      winners: [],
-      winnerCards: [],
-    };
+    return { finished: false, game: null, draw: null, winners: [], winnerCards: [] };
+  }
+
+  async roomState(roomId: string, token: string) {
+    this.assertToken(token);
+    if (!roomId || !UUID_PATTERN.test(roomId)) {
+      return {
+        finished: false,
+        game: null,
+        draw: null,
+        winners: [],
+        winnerCards: [],
+        notice: 'La vista OBS requiere una sala válida.',
+      };
+    }
+    const active = await this.games.activeRoomDraw(roomId);
+    if (active && this.isLive(active)) return this.compose(active, false);
+    const lastFinished = await this.games.roomLastFinishedDraw(roomId);
+    if (lastFinished) return this.compose(lastFinished, true);
+    return { finished: false, game: null, draw: null, winners: [], winnerCards: [] };
   }
 
   /**
@@ -96,17 +108,20 @@ export class ObsService {
     };
     const sixHours = 6 * 60 * 60 * 1000;
     const scheduledWindow = 12 * 60 * 60 * 1000;
-    const thirtyMinutes = 30 * 60 * 1000;
+    const twoHours = 2 * 60 * 60 * 1000;
     const notStarted = !row.started && (row.calledNumbers?.length ?? 0) === 0;
     if (notStarted) {
-      // Una jugada solo seleccionada (sin iniciar) no debe quedar pegada en
-      // OBS si la mesa la abandonó: se muestra solo por media hora.
-      return within(row.updatedAt, thirtyMinutes, 0);
+      // Una jugada seleccionada (sin iniciar) debe verse en OBS: se muestra si
+      // la selección es reciente o si el bingo está programado para cerca.
+      return (
+        within(row.updatedAt, twoHours, 0) ||
+        within(row.bingoAt, sixHours, scheduledWindow)
+      );
     }
-    return (
-      within(row.updatedAt, sixHours, 0) ||
-      within(row.bingoAt, sixHours, scheduledWindow)
-    );
+    // Una jugada ya iniciada (o con balotas) solo se considera vigente por su
+    // actividad reciente; así una jugada abandonada de otro día no tapa el
+    // tablero (ni el "fin" de la jugada actual).
+    return within(row.updatedAt, sixHours, 0);
   }
 
   private async compose(row: DrawRow, finishedFallback: boolean) {
