@@ -54,8 +54,8 @@ export default function NeumaticBallMachine({ active, current }: { active: boole
         const rising = Math.max(0, ny + 0.15);
         const jet = Math.exp(-((nx - 0.24) ** 2) / 0.06) + Math.exp(-((nx + 0.24) ** 2) / 0.06) + Math.exp(-(nx ** 2) / 0.1);
         const bottomBoost = Math.max(0, ny + 0.2);
-        const force = active ? jet * (500 + 420 * rising) + bottomBoost * 650 : 0;
-        ball.vx += (Math.sin(air * 5.5 + ball.n * 2.4) * 180 + (cx - ball.x) * 0.42) * dt;
+        const force = active ? jet * (420 + 340 * rising) + bottomBoost * 520 : 0;
+        ball.vx += (Math.sin(air * 5.5 + ball.n * 2.4) * 150 + (cx - ball.x) * 0.42) * dt;
         ball.vy += (380 - force + (active ? Math.cos(air * 8 + ball.n) * 55 : 0)) * dt;
         ball.vx *= Math.exp(-(active ? 0.55 : 1.8) * dt);
         ball.vy *= Math.exp(-(active ? 0.45 : 1.2) * dt);

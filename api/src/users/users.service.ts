@@ -81,10 +81,14 @@ export class UsersService {
     const allowed = ['ORG_ADMIN', 'OPERA_ADMIN', 'VENTA_CAJA', 'AUDITOR', 'LOCAL_ADMIN', 'MARKETING_COMERCIAL', 'CAJERO_VENDEDOR'];
     const roleCode = input.roleCode || 'ORG_ADMIN';
     if (!allowed.includes(roleCode)) throw new BadRequestException('Rol no permitido');
+    if (actorRoles.includes('OPERA_ADMIN') && !['OPERA_ADMIN', 'VENTA_CAJA', 'LOCAL_ADMIN'].includes(roleCode)) {
+      throw new BadRequestException('OPERA_ADMIN solo puede crear usuarios OPERA_ADMIN, VENTA_CAJA o LOCAL_ADMIN');
+    }
     const isPlatformAdmin = actorRoles.some((role) => ['INGENIERIA', 'SUPER_ADMIN'].includes(role));
     const isOrgAdmin = actorRoles.includes('ORG_ADMIN');
+    const isOperaAdmin = actorRoles.includes('OPERA_ADMIN');
     if (roleCode === 'ORG_ADMIN' && !isPlatformAdmin && !isOrgAdmin) throw new BadRequestException('Permiso insuficiente para crear ORG_ADMIN');
-    if (roleCode !== 'ORG_ADMIN' && !isPlatformAdmin && !isOrgAdmin) throw new BadRequestException('Permiso insuficiente');
+    if (roleCode !== 'ORG_ADMIN' && !isPlatformAdmin && !isOrgAdmin && !isOperaAdmin) throw new BadRequestException('Permiso insuficiente');
     const id = randomUUID(); const temporaryPassword = randomBytes(18).toString('base64url'); const email = input.email?.trim().toLowerCase() || `pending-${id.slice(0,8)}@local.bingo-web`; const client = await this.pool.connect();
     try { await client.query('BEGIN'); await client.query(`CREATE SEQUENCE IF NOT EXISTS user_public_code_seq START 1`); await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS sales_point_id uuid NULL`); const user = await client.query(`INSERT INTO users (id,public_code,email,full_name,identification,password_hash,is_active,must_change_password,sales_point_id,created_at,updated_at) VALUES ($1,lpad(nextval('user_public_code_seq')::text,6,'0'),$2,$3,$4,$5,true,true,$6,now(),now()) RETURNING id,public_code AS "publicCode",full_name AS "fullName",identification,email,is_active AS "isActive",sales_point_id AS "salesPointId"`, [id,email,input.fullName?.trim()||'Usuario pendiente',input.identification?.trim()||null,await bcrypt.hash(temporaryPassword,12),input.salesPointId||null]); if(input.organizationId){const m=await client.query(`INSERT INTO memberships (id,user_id,organization_id,status,created_at,updated_at) VALUES(gen_random_uuid(),$1,$2,'ACTIVE',now(),now()) RETURNING id`,[id,input.organizationId]); await client.query(`INSERT INTO roles (id,code,name,description,scope_type,is_system) VALUES (gen_random_uuid(),$1,$2,$3,$4,true) ON CONFLICT (code) DO NOTHING`,[roleCode,roleCode,`Rol ${roleCode}`,'ORGANIZATION']); const r=await client.query(`SELECT id FROM roles WHERE code=$1`,[roleCode]); if(!r.rowCount) throw new BadRequestException(`No se pudo preparar el rol ${roleCode}`); await client.query(`INSERT INTO membership_roles(membership_id,role_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,[m.rows[0].id,r.rows[0].id]);} await client.query('COMMIT'); return { ...user.rows[0], roleCode, temporaryPassword }; } catch(e){await client.query('ROLLBACK');throw e;} finally{client.release();}
   }

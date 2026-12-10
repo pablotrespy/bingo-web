@@ -31,6 +31,7 @@ export default function UsersPage() {
   useEffect(() => { const token = window.localStorage.getItem("bingo_access_token"); const storedUser = window.localStorage.getItem("bingo_user"); const orgId = new URLSearchParams(window.location.search).get("organizationId") ?? ""; setOrganizationId(orgId); if (storedUser) { try { setSessionUser(JSON.parse(storedUser)); } catch { setSessionUser({}); } } fetch(`http://localhost:3000/users${orgId ? `?organizationId=${encodeURIComponent(orgId)}` : ""}`, { headers: { Authorization: `Bearer ${token ?? ""}` } }).then((r) => r.ok ? r.json() : []).then(setUsers); }, []);
   const roleCodes = (sessionUser.roles ?? []).map((role) => typeof role === "string" ? role : role.code ?? "");
   const currentRole = roleCodes[0] || "USUARIO";
+  const canCreateUsers = roleCodes.includes("INGENIERIA") || roleCodes.includes("SUPER_ADMIN") || roleCodes.includes("ORG_ADMIN") || roleCodes.includes("OPERA_ADMIN");
   const canManageStatus = roleCodes.includes("INGENIERIA") || roleCodes.includes("SUPER_ADMIN") || roleCodes.includes("ORG_ADMIN");
   const changeStatus = async () => {
     if (!confirming) return;
@@ -70,7 +71,7 @@ export default function UsersPage() {
             <h2 className="mt-2 text-3xl font-semibold tracking-tight">Usuarios de la organización</h2>
             <p className="mt-2 text-slate-400">Administración de usuarios y roles de la organización.</p>
           </div>
-          <Link className="rounded-xl bg-cyan-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300" href={`/users/new${organizationId ? `?organizationId=${organizationId}` : ""}`}>Crear usuario</Link>
+          {canCreateUsers && <Link className="rounded-xl bg-cyan-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300" href={`/users/new${organizationId ? `?organizationId=${organizationId}` : ""}`}>Crear usuario</Link>}
         </div>
 
         {statusMessage && <p className="mt-6 rounded-xl border border-cyan-400/30 bg-cyan-400/10 px-4 py-3 text-sm text-cyan-200">{statusMessage}</p>}

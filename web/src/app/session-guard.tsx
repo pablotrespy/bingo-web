@@ -7,7 +7,12 @@ import { isSalesPointUser, landingPath } from "@/lib/landing-route";
 export default function SessionGuard() {
   const pathname = usePathname();
   const [label, setLabel] = useState("USUARIO");
+  const [ready, setReady] = useState(false);
   useEffect(() => {
+    if (pathname.startsWith("/obs")) {
+      setReady(true);
+      return;
+    }
     const inSalesPoint = window.location.pathname.includes("/puntos-venta/");
     try {
       const user = JSON.parse(localStorage.getItem("bingo_user") ?? "{}");
@@ -35,6 +40,7 @@ export default function SessionGuard() {
         }
       }
     } catch { setLabel("USUARIO"); }
+    setReady(true);
     const originalFetch = window.fetch.bind(window);
 
     window.fetch = async (...args) => {
@@ -54,6 +60,12 @@ export default function SessionGuard() {
     };
   }, [pathname]);
 
-  if (pathname === "/login" || pathname.includes("/tablero")) return null;
+  if (
+    !ready ||
+    pathname === "/login" ||
+    pathname.includes("/tablero") ||
+    pathname.startsWith("/obs")
+  )
+    return null;
   return <div className="fixed right-6 top-4 z-[100] flex items-center gap-3"><span className="text-sm font-semibold text-cyan-300">{label}</span><button type="button" onClick={() => { localStorage.removeItem("bingo_access_token"); localStorage.removeItem("bingo_user"); window.location.assign("/login"); }} className="rounded-lg border border-cyan-400 bg-slate-950 px-4 py-2 text-sm font-semibold text-cyan-300 hover:bg-cyan-400/10">Salir</button></div>;
 }
