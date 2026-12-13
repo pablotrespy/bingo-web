@@ -9,11 +9,12 @@ import { CustomersModule } from './customers/customers.module';
 import { CashierModule } from './cashier/cashier.module';
 import { SalesPointsModule } from './sales-points/sales-points.module';
 import { ObsModule } from './obs/obs.module';
+import { DrawsModule } from './draws/draws.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
 @Module({
-  imports: [AuthModule, OrganizationsModule, UsersModule, LocalsModule, RoomsModule, GamesModule, CustomersModule, CashierModule, SalesPointsModule, ObsModule],
+  imports: [AuthModule, OrganizationsModule, UsersModule, LocalsModule, RoomsModule, GamesModule, CustomersModule, CashierModule, SalesPointsModule, ObsModule, DrawsModule],
   controllers: [AppController],
   providers: [AppService],
 })

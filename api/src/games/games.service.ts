@@ -7,7 +7,9 @@ export class GamesService {
   private readonly pool = new Pool({
     connectionString: process.env.DATABASE_URL,
   });
-  private async prepare() {
+  private schemaReady = false;
+  async prepare() {
+    if (this.schemaReady) return;
     await this.pool.query(
       `CREATE SEQUENCE IF NOT EXISTS bingo_game_code_seq START 1`,
     );
@@ -92,8 +94,47 @@ export class GamesService {
     await this.pool.query(
       `ALTER TABLE bingo_winners ADD COLUMN IF NOT EXISTS prize_share numeric(14,2) NULL`,
     );
+    // Motor automático de jugadas (Etapa 2). `loaded_at` marca la jugada que
+    // está al aire en la sala; `archived_at` la saca del aire al terminar.
+    await this.pool.query(
+      `ALTER TABLE bingo_games ADD COLUMN IF NOT EXISTS driver text NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_games ADD COLUMN IF NOT EXISTS phase text NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_games ADD COLUMN IF NOT EXISTS loaded_at timestamptz NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_games ADD COLUMN IF NOT EXISTS archived_at timestamptz NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_draws ADD COLUMN IF NOT EXISTS called_at timestamptz NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_draws ADD COLUMN IF NOT EXISTS bingo_detected_at timestamptz NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_draws ADD COLUMN IF NOT EXISTS finish_at timestamptz NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_draws ADD COLUMN IF NOT EXISTS archive_at timestamptz NULL`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_draws ADD COLUMN IF NOT EXISTS cut boolean NOT NULL DEFAULT false`,
+    );
+    await this.pool.query(
+      `ALTER TABLE bingo_draws ADD COLUMN IF NOT EXISTS cut_reason text NULL`,
+    );
+    await this.pool.query(
+      `CREATE TABLE IF NOT EXISTS draw_engine_events (id uuid PRIMARY KEY, game_id uuid NULL, room_id uuid NULL, event text NOT NULL, details jsonb NOT NULL DEFAULT '{}'::jsonb, created_at timestamptz NOT NULL DEFAULT now())`,
+    );
+    await this.pool.query(
+      `CREATE INDEX IF NOT EXISTS draw_engine_events_game_idx ON draw_engine_events(game_id, created_at)`,
+    );
+    this.schemaReady = true;
   }
-  private readonly statusSql = `CASE WHEN g.canceled THEN 'CANCELADO' WHEN d.finished THEN 'FINALIZADA' WHEN g.started_at IS NOT NULL THEN 'EN JUEGO' WHEN now() < g.sale_open_at THEN 'PROGRAMADO' WHEN now() < g.sale_close_at THEN 'VENTA' WHEN g.cards_sold = 0 AND now() >= g.sale_close_at + interval '2 minutes' THEN 'CANCELADO' WHEN now() >= g.bingo_at + interval '10 minutes' THEN 'CANCELADO' ELSE 'VENTA CERRADA' END`;
+  private readonly statusSql = `CASE WHEN g.canceled THEN 'CANCELADO' WHEN g.archived_at IS NOT NULL AND COALESCE(d.cut,false) THEN 'CORTADA' WHEN COALESCE(d.finished,false) THEN 'FINALIZADA' WHEN g.archived_at IS NOT NULL THEN 'FINALIZADA' WHEN g.started_at IS NOT NULL THEN 'EN JUEGO' WHEN g.loaded_at IS NOT NULL THEN 'ESPERA' WHEN g.cards_sold = 0 AND now() >= g.sale_close_at THEN 'CANCELADO' WHEN now() < g.sale_open_at THEN 'PROGRAMADO' WHEN now() < g.sale_close_at THEN 'VENTA' ELSE 'VENTA CERRADA' END`;
   async create(input: Record<string, unknown>) {
     const organizationId = String(input.organizationId ?? '');
     const roomId = String(input.roomId ?? '');
@@ -104,7 +145,7 @@ export class GamesService {
       );
     await this.prepare();
     const room = await this.pool.query(
-      `SELECT id,local_id FROM rooms WHERE id=$1 AND organization_id=$2`,
+      `SELECT id,local_id AS "localId",auto_start AS "autoStart",draw_interval_minutes AS "drawIntervalMinutes",load_lead_minutes AS "loadLeadMinutes",min_schedule_lead_minutes AS "minScheduleLeadMinutes" FROM rooms WHERE id=$1 AND organization_id=$2`,
       [roomId, organizationId],
     );
     if (!room.rowCount)
@@ -130,22 +171,52 @@ export class GamesService {
       throw new BadRequestException(
         'Todos los campos del bingo son obligatorios',
       );
-    const conflict = await this.pool.query(
-      `SELECT id FROM bingo_games WHERE room_id=$1 AND bingo_at=$2 AND canceled=false LIMIT 1`,
-      [roomId, input.bingoAt],
-    );
-    if (conflict.rowCount)
-      throw new BadRequestException('Ya hay una jugada programada en esa hora para esta sala');
+    const saleOpenAt = new Date(String(input.saleOpenAt));
+    const saleCloseAt = new Date(String(input.saleCloseAt));
+    const bingoAt = new Date(String(input.bingoAt));
+    if (
+      Number.isNaN(saleOpenAt.getTime()) ||
+      Number.isNaN(saleCloseAt.getTime()) ||
+      Number.isNaN(bingoAt.getTime()) ||
+      !(saleOpenAt < saleCloseAt && saleCloseAt < bingoAt)
+    )
+      throw new BadRequestException(
+        'Los horarios deben cumplir: apertura < cierre de venta < hora de la jugada',
+      );
+    const roomConfig = room.rows[0];
+    const loadLead = Number(roomConfig.loadLeadMinutes ?? 2);
+    const minLead = roomConfig.autoStart
+      ? Number(roomConfig.minScheduleLeadMinutes ?? 0)
+      : 0;
+    const slot = Number(roomConfig.drawIntervalMinutes ?? 0);
+    if (minLead > 0 && bingoAt.getTime() < Date.now() + minLead * 60 * 1000)
+      throw new BadRequestException(
+        `La jugada debe programarse con al menos ${minLead} minutos de anticipación`,
+      );
+    if (saleCloseAt.getTime() > bingoAt.getTime() - loadLead * 60 * 1000)
+      throw new BadRequestException(
+        `El cierre de venta debe ser al menos ${loadLead} minutos antes de la hora de la jugada`,
+      );
+    if (slot > 0) {
+      const conflict = await this.pool.query(
+        `SELECT id,public_code AS "publicCode",bingo_at AS "bingoAt" FROM bingo_games WHERE room_id=$1 AND canceled=false AND archived_at IS NULL AND bingo_at > $2::timestamptz - ($3 * interval '1 minute') AND bingo_at < $2::timestamptz + ($3 * interval '1 minute') LIMIT 1`,
+        [roomId, bingoAt.toISOString(), slot],
+      );
+      if (conflict.rowCount)
+        throw new BadRequestException(
+          `Ya hay una jugada en esta sala dentro de la franja de ${slot} minutos`,
+        );
+    }
     const result = await this.pool.query(
       `INSERT INTO bingo_games (id,organization_id,room_id,public_code,name,bingo_type,card_value,total_prize,line_prize,bingo_prize,line_percent,bingo_percent,sale_modes,sale_open_at,sale_close_at,bingo_at) VALUES ($1,$2,$3,lpad(nextval('bingo_game_code_seq')::text,6,'0'),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id,public_code AS "publicCode",name,bingo_type AS "bingoType",card_value AS "cardValue",total_prize AS "totalPrize",line_prize AS "linePrize",bingo_prize AS "bingoPrize",line_percent AS "linePercent",bingo_percent AS "bingoPercent",sale_modes AS "saleModes",sale_open_at AS "saleOpenAt",sale_close_at AS "saleCloseAt",bingo_at AS "bingoAt",status,room_id AS "roomId"`,
       values,
     );
-    return { ...result.rows[0], localId: room.rows[0].local_id };
+    return { ...result.rows[0], localId: room.rows[0].localId };
   }
   async listOrganization(id: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.cards_sold AS "cardsSold",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",${this.statusSql} AS status,g.room_id AS "roomId",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id WHERE g.organization_id=$1 ORDER BY g.public_code ASC`,
+      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.cards_sold AS "cardsSold",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,${this.statusSql} AS status,g.room_id AS "roomId",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id WHERE g.organization_id=$1 ORDER BY g.public_code ASC`,
       [id],
     );
     return result.rows;
@@ -153,7 +224,7 @@ export class GamesService {
   async listLocal(id: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.cards_sold AS "cardsSold",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",${this.statusSql} AS status,g.room_id AS "roomId",r.public_code AS "roomPublicCode",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id WHERE r.local_id=$1 ORDER BY g.public_code ASC`,
+      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.cards_sold AS "cardsSold",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,${this.statusSql} AS status,g.room_id AS "roomId",r.public_code AS "roomPublicCode",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id WHERE r.local_id=$1 ORDER BY g.public_code ASC`,
       [id],
     );
     return result.rows;
@@ -164,7 +235,7 @@ export class GamesService {
     if (!point.rowCount) throw new BadRequestException('Punto de venta no encontrado');
     if (!point.rows[0].isActive) throw new BadRequestException('El punto de venta está inactivo');
     const result = await this.pool.query(
-      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.cards_sold AS "cardsSold",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",${this.statusSql} AS status,g.room_id AS "roomId",r.public_code AS "roomPublicCode",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id INNER JOIN sales_point_rooms spr ON spr.room_id=r.id AND spr.sales_point_id=$1 WHERE r.organization_id=$2 ORDER BY g.public_code ASC`,
+      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.cards_sold AS "cardsSold",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,${this.statusSql} AS status,g.room_id AS "roomId",r.public_code AS "roomPublicCode",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id INNER JOIN sales_point_rooms spr ON spr.room_id=r.id AND spr.sales_point_id=$1 WHERE r.organization_id=$2 ORDER BY g.public_code ASC`,
       [salesPointId, point.rows[0].organizationId],
     );
     return result.rows;
@@ -172,7 +243,7 @@ export class GamesService {
   async get(id: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",g.cards_sold AS "cardsSold",${this.statusSql} AS status,g.room_id AS "roomId",r.public_code AS "roomPublicCode",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id WHERE g.id=$1`,
+      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.sale_modes AS "saleModes",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,g.cards_sold AS "cardsSold",${this.statusSql} AS status,g.room_id AS "roomId",r.public_code AS "roomPublicCode",r.name AS "roomName" FROM bingo_games g LEFT JOIN bingo_draws d ON d.game_id=g.id JOIN rooms r ON r.id=g.room_id WHERE g.id=$1`,
       [id],
     );
     if (!result.rowCount) throw new BadRequestException('Jugada no encontrada');
@@ -373,10 +444,11 @@ export class GamesService {
   }
   async activeLocalDraw(localId: string) {
     await this.prepare();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId)) return null;
+    const isVirtual = localId === 'virtual';
+    if (!isVirtual && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId)) return null;
     const result = await this.pool.query(
-      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE r.local_id=$1 AND COALESCE(d.finished,false)=false AND (COALESCE(d.started,false)=true OR d.updated_at IS NOT NULL) ORDER BY d.updated_at DESC NULLS LAST,d.started DESC NULLS LAST,g.bingo_at ASC LIMIT 1`,
-      [localId],
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.cut,d.cut_reason AS "cutReason",d.bingo_detected_at AS "bingoDetectedAt",d.finish_at AS "finishAt",d.archive_at AS "archiveAt",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE ${isVirtual ? 'r.local_id IS NULL' : 'r.local_id=$1'} AND g.canceled=false AND g.archived_at IS NULL AND g.loaded_at IS NOT NULL ORDER BY g.loaded_at DESC LIMIT 1`,
+      isVirtual ? [] : [localId],
     );
     return result.rows[0] ?? null;
   }
@@ -384,7 +456,7 @@ export class GamesService {
     await this.prepare();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId)) return null;
     const result = await this.pool.query(
-      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id JOIN bingo_draws d ON d.game_id=g.id WHERE r.local_id=$1 AND COALESCE(d.finished,false)=true AND d.updated_at > now() - interval '30 minutes' ORDER BY d.updated_at DESC LIMIT 1`,
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.cut,d.cut_reason AS "cutReason",d.bingo_detected_at AS "bingoDetectedAt",d.finish_at AS "finishAt",d.archive_at AS "archiveAt",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id JOIN bingo_draws d ON d.game_id=g.id WHERE r.local_id=$1 AND g.archived_at IS NULL AND COALESCE(d.finished,false)=true AND d.updated_at > now() - interval '30 minutes' ORDER BY d.updated_at DESC LIMIT 1`,
       [localId],
     );
     return result.rows[0] ?? null;
@@ -392,7 +464,7 @@ export class GamesService {
   async activeRoomDraw(roomId: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE r.id=$1 AND COALESCE(d.finished,false)=false AND (COALESCE(d.started,false)=true OR d.updated_at IS NOT NULL) ORDER BY d.updated_at DESC NULLS LAST,d.started DESC NULLS LAST,g.bingo_at ASC LIMIT 1`,
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.cut,d.cut_reason AS "cutReason",d.bingo_detected_at AS "bingoDetectedAt",d.finish_at AS "finishAt",d.archive_at AS "archiveAt",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE r.id=$1 AND g.canceled=false AND g.archived_at IS NULL AND g.loaded_at IS NOT NULL ORDER BY g.loaded_at DESC LIMIT 1`,
       [roomId],
     );
     return result.rows[0] ?? null;
@@ -400,7 +472,24 @@ export class GamesService {
   async roomLastFinishedDraw(roomId: string) {
     await this.prepare();
     const result = await this.pool.query(
-      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id JOIN bingo_draws d ON d.game_id=g.id WHERE r.id=$1 AND COALESCE(d.finished,false)=true AND d.updated_at > now() - interval '30 minutes' ORDER BY d.updated_at DESC LIMIT 1`,
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.cut,d.cut_reason AS "cutReason",d.bingo_detected_at AS "bingoDetectedAt",d.finish_at AS "finishAt",d.archive_at AS "archiveAt",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id JOIN bingo_draws d ON d.game_id=g.id WHERE r.id=$1 AND g.archived_at IS NULL AND COALESCE(d.finished,false)=true AND d.updated_at > now() - interval '30 minutes' ORDER BY d.updated_at DESC LIMIT 1`,
+      [roomId],
+    );
+    return result.rows[0] ?? null;
+  }
+  async nextLocalGame(localId: string) {
+    await this.prepare();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId)) return null;
+    const result = await this.pool.query(
+      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold" FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE r.local_id=$1 AND g.canceled=false AND g.archived_at IS NULL AND g.loaded_at IS NULL AND g.bingo_at > now() AND (g.cards_sold > 0 OR now() < g.sale_close_at) ORDER BY g.bingo_at ASC LIMIT 1`,
+      [localId],
+    );
+    return result.rows[0] ?? null;
+  }
+  async nextRoomGame(roomId: string) {
+    await this.prepare();
+    const result = await this.pool.query(
+      `SELECT g.id,g.public_code AS "publicCode",g.name,g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold" FROM bingo_games g WHERE g.room_id=$1 AND g.canceled=false AND g.archived_at IS NULL AND g.loaded_at IS NULL AND g.bingo_at > now() AND (g.cards_sold > 0 OR now() < g.sale_close_at) ORDER BY g.bingo_at ASC LIMIT 1`,
       [roomId],
     );
     return result.rows[0] ?? null;
@@ -409,22 +498,54 @@ export class GamesService {
     await this.prepare();
     if (!gameId) throw new BadRequestException('La jugada es obligatoria');
     const isVirtual = localId === 'virtual' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId);
-    if (isVirtual) {
-      const game = await this.pool.query(
-        `SELECT g.id,r.id AS "roomId" FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1 AND r.local_id IS NULL`,
-        [gameId],
+    const game = await this.pool.query(
+      isVirtual
+        ? `SELECT g.id,g.room_id AS "roomId" FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1 AND r.local_id IS NULL`
+        : `SELECT g.id,g.room_id AS "roomId" FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1 AND r.local_id=$2`,
+      isVirtual ? [gameId] : [gameId, localId],
+    );
+    if (!game.rowCount)
+      throw new BadRequestException(
+        isVirtual
+          ? 'La jugada no pertenece a una sala virtual'
+          : 'La jugada no pertenece a la sala',
       );
-      if (!game.rowCount) throw new BadRequestException('La jugada no pertenece a una sala virtual');
-      await this.pool.query(
-        `INSERT INTO bingo_draws (game_id,started,finished,current,called_numbers,updated_at) VALUES ($1,false,false,NULL,'[]'::jsonb,now()) ON CONFLICT (game_id) DO UPDATE SET finished=false,updated_at=now()`,
-        [gameId],
+    const roomId = String(game.rows[0].roomId);
+    // La selección manual gana siempre: pasa a ser la única jugada al aire de
+    // la sala y arranca con el tablero limpio.
+    await this.pool.query(
+      `UPDATE bingo_games SET archived_at=now(), phase='FINALIZADA' WHERE room_id=$1 AND id<>$2 AND loaded_at IS NOT NULL AND archived_at IS NULL`,
+      [roomId, gameId],
+    );
+    await this.pool.query(
+      `UPDATE bingo_games SET loaded_at=now(), driver='MANUAL', archived_at=NULL, canceled=false, phase='ESPERA' WHERE id=$1`,
+      [gameId],
+    );
+    await this.pool.query(
+      `INSERT INTO bingo_draws (game_id,started,finished,current,called_numbers,updated_at) VALUES ($1,false,false,NULL,'[]'::jsonb,now()) ON CONFLICT (game_id) DO UPDATE SET started=false,finished=false,current=NULL,called_numbers='[]'::jsonb,line_bp=NULL,line_bc=NULL,bingo_bp=NULL,bingo_bc=NULL,called_at=NULL,bingo_detected_at=NULL,finish_at=NULL,archive_at=NULL,cut=false,cut_reason=NULL,updated_at=now()`,
+      [gameId],
+    );
+    return isVirtual ? this.activeRoomDraw(roomId) : this.activeLocalDraw(localId);
+  }
+  async clearLocalDraw(localId: string, gameId?: string) {
+    await this.prepare();
+    const isVirtual =
+      localId === 'virtual' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(localId);
+    if (gameId) {
+      const result = await this.pool.query<{ id: string }>(
+        `UPDATE bingo_games g SET loaded_at=NULL, driver='AUTO', phase='PROGRAMADO' FROM rooms r WHERE r.id=g.room_id AND g.id=$1 AND ${isVirtual ? 'r.local_id IS NULL' : 'r.local_id=$2'} AND g.archived_at IS NULL RETURNING g.id`,
+        isVirtual ? [gameId] : [gameId, localId],
       );
-      return this.activeRoomDraw(String(game.rows[0].roomId));
+      if (!result.rowCount)
+        throw new BadRequestException('La jugada no está cargada en esta sala');
+      return { cleared: result.rows.map((row) => row.id) };
     }
-    const game = await this.pool.query(`SELECT g.id FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1 AND r.local_id=$2`, [gameId, localId]);
-    if (!game.rowCount) throw new BadRequestException('La jugada no pertenece a la sala');
-    await this.pool.query(`INSERT INTO bingo_draws (game_id,started,finished,current,called_numbers,updated_at) VALUES ($1,false,false,NULL,'[]'::jsonb,now()) ON CONFLICT (game_id) DO UPDATE SET finished=false,updated_at=now()`, [gameId]);
-    return this.activeLocalDraw(localId);
+    const result = await this.pool.query<{ id: string }>(
+      `UPDATE bingo_games g SET loaded_at=NULL, driver='AUTO', phase='PROGRAMADO' FROM rooms r WHERE r.id=g.room_id AND ${isVirtual ? 'r.local_id IS NULL' : 'r.local_id=$1'} AND g.loaded_at IS NOT NULL AND g.archived_at IS NULL RETURNING g.id`,
+      isVirtual ? [] : [localId],
+    );
+    return { cleared: result.rows.map((row) => row.id) };
   }
   async drawState(id: string) {
     await this.prepare();
@@ -441,6 +562,14 @@ export class GamesService {
         calledNumbers: [],
       }
     );
+  }
+  async archiveGame(id: string) {
+    await this.prepare();
+    const result = await this.pool.query(
+      `UPDATE bingo_games SET archived_at=now(), loaded_at=NULL, phase='FINALIZADA' WHERE id=$1 AND loaded_at IS NOT NULL AND archived_at IS NULL RETURNING id`,
+      [id],
+    );
+    return { archived: (result.rowCount ?? 0) > 0, id };
   }
   async updateDraw(
     id: string,
@@ -559,7 +688,7 @@ export class GamesService {
     const shift = await this.pool.query(`SELECT id FROM cashier_shifts WHERE id=$1 AND status='ABIERTA'`, [cashierShiftId]);
     if (!shift.rowCount) throw new BadRequestException('La jornada de caja no está abierta');
     const result = await this.pool.query(
-      `UPDATE bingo_games SET cards_sold=cards_sold+$1 WHERE id=$2 AND cards_sold+$1<=(SELECT count(*) FROM bingo_card_catalog) AND now()>=sale_open_at AND now()<sale_close_at AND (sale_modes->>$3)::boolean = true AND ($3 <> 'serie' OR cards_sold % 6 = 0) AND ($3 <> 'mediaSerie' OR (cards_sold % 6 = 0 AND $1 % 6 = 0) OR (cards_sold % 6 = 3 AND $1 % 6 = 3)) RETURNING cards_sold-$1+1 AS "rangeStart",cards_sold AS "rangeEnd",card_value AS "cardValue",total_prize AS "totalPrize",name`,
+      `UPDATE bingo_games SET cards_sold=cards_sold+$1 WHERE id=$2 AND canceled=false AND archived_at IS NULL AND cards_sold+$1<=(SELECT count(*) FROM bingo_card_catalog) AND now()>=sale_open_at AND now()<sale_close_at AND (sale_modes->>$3)::boolean = true AND ($3 <> 'serie' OR cards_sold % 6 = 0) AND ($3 <> 'mediaSerie' OR (cards_sold % 6 = 0 AND $1 % 6 = 0) OR (cards_sold % 6 = 3 AND $1 % 6 = 3)) RETURNING cards_sold-$1+1 AS "rangeStart",cards_sold AS "rangeEnd",card_value AS "cardValue",total_prize AS "totalPrize",name`,
       [quantity, id, input.saleMode ?? 'carton'],
     );
     if (!result.rowCount)
@@ -590,33 +719,49 @@ export class GamesService {
   async update(id: string, input: { saleCloseAt?: string; bingoAt?: string }) {
     await this.prepare();
     const current = await this.pool.query(
-      `SELECT id,sale_close_at AS "saleCloseAt",bingo_at AS "bingoAt" FROM bingo_games WHERE id=$1`,
+      `SELECT g.id,g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.bingo_at AS "bingoAt",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.room_id AS "roomId",r.draw_interval_minutes AS "drawIntervalMinutes",r.sale_close_lead_minutes AS "saleCloseLeadMinutes",r.load_lead_minutes AS "loadLeadMinutes" FROM bingo_games g JOIN rooms r ON r.id=g.room_id WHERE g.id=$1`,
       [id],
     );
     if (!current.rowCount)
       throw new BadRequestException('Jugada no encontrada');
+    const game = current.rows[0];
+    if (game.loadedAt || game.archivedAt)
+      throw new BadRequestException('La jugada ya está o estuvo al aire y no se puede reprogramar');
+    const lead = Number(game.saleCloseLeadMinutes ?? 3);
+    const loadLead = Number(game.loadLeadMinutes ?? 2);
+    const slot = Number(game.drawIntervalMinutes ?? 0);
     const bingoAt = input.bingoAt
       ? new Date(input.bingoAt)
-      : new Date(current.rows[0].bingoAt);
+      : new Date(game.bingoAt);
     const saleCloseAt = input.saleCloseAt
       ? new Date(input.saleCloseAt)
-      : new Date(current.rows[0].saleCloseAt);
+      : input.bingoAt
+        ? new Date(bingoAt.getTime() - lead * 60 * 1000)
+        : new Date(game.saleCloseAt);
     if (Number.isNaN(bingoAt.getTime()) || Number.isNaN(saleCloseAt.getTime()))
       throw new BadRequestException('Fecha u hora inválida');
     if (Date.now() > bingoAt.getTime() - 15 * 60 * 1000)
       throw new BadRequestException(
-        'Solo se puede editar hasta 30 minutos antes del bingo',
+        'Solo se puede editar hasta 15 minutos antes de la hora de la jugada',
       );
-    if (saleCloseAt.getTime() > bingoAt.getTime())
+    if (new Date(game.saleOpenAt).getTime() >= saleCloseAt.getTime())
       throw new BadRequestException(
-        'El cierre de venta no puede ser posterior al bingo',
+        'El cierre de venta debe ser posterior a la apertura',
       );
-    const conflict = await this.pool.query(
-      `SELECT id FROM bingo_games WHERE room_id=(SELECT room_id FROM bingo_games WHERE id=$1) AND bingo_at=$2::timestamptz AND canceled=false AND id<>$1 LIMIT 1`,
-      [id, bingoAt.toISOString()],
-    );
-    if (conflict.rowCount)
-      throw new BadRequestException('Ya hay una jugada programada en esa hora para esta sala');
+    if (saleCloseAt.getTime() > bingoAt.getTime() - loadLead * 60 * 1000)
+      throw new BadRequestException(
+        `El cierre de venta debe ser al menos ${loadLead} minutos antes de la hora de la jugada`,
+      );
+    if (slot > 0) {
+      const conflict = await this.pool.query(
+        `SELECT id FROM bingo_games WHERE room_id=$1 AND canceled=false AND archived_at IS NULL AND id<>$2 AND bingo_at > $3::timestamptz - ($4 * interval '1 minute') AND bingo_at < $3::timestamptz + ($4 * interval '1 minute') LIMIT 1`,
+        [game.roomId, id, bingoAt.toISOString(), slot],
+      );
+      if (conflict.rowCount)
+        throw new BadRequestException(
+          `Ya hay una jugada en esta sala dentro de la franja de ${slot} minutos`,
+        );
+    }
     const result = await this.pool.query(
       `UPDATE bingo_games SET sale_close_at=$1,bingo_at=$2 WHERE id=$3 RETURNING id,sale_close_at AS "saleCloseAt",bingo_at AS "bingoAt"`,
       [saleCloseAt.toISOString(), bingoAt.toISOString(), id],

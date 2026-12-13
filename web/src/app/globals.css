@@ -181,9 +181,7 @@ div.fixed.z-50 span.flex.h-12 {
 
 /* Cartones ganadores más amplios y con identificación/globo más visibles. */
 div.fixed.inset-0 div.bg-white {
-  padding: 1rem 0.65rem !important;
-  width: min(100%, 64rem) !important;
-  max-width: 64rem !important;
+  padding: 0.4rem 0.3rem !important;
 }
 
 /* El contenedor oscuro del premio aprovecha mejor el ancho disponible. */
@@ -223,7 +221,7 @@ div.fixed.z-50 span.flex.h-12 {
 div.fixed.inset-0 span.border-black {
   padding-top: 0 !important;
   padding-bottom: 0 !important;
-  font-size: clamp(1.1rem, 2.5vw, 2.25rem);
+  font-size: clamp(1.5rem, 2.8vw, 3rem);
   font-weight: 900 !important;
   line-height: 0.9 !important;
 }

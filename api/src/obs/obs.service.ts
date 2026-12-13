@@ -53,6 +53,7 @@ export class ObsService {
 
   async localState(localId: string, token: string) {
     this.assertToken(token);
+    const serverNow = new Date().toISOString();
     if (!localId || !UUID_PATTERN.test(localId)) {
       return {
         finished: false,
@@ -60,18 +61,32 @@ export class ObsService {
         draw: null,
         winners: [],
         winnerCards: [],
+        nextGame: null,
+        serverNow,
         notice: 'La vista OBS requiere una sala real.',
       };
     }
+    const nextGame = await this.games.nextLocalGame(localId);
     const active = await this.games.activeLocalDraw(localId);
-    if (active && this.isLive(active)) return this.compose(active, false);
+    if (active && this.isLive(active))
+      return { ...(await this.compose(active, false)), nextGame, serverNow };
     const lastFinished = await this.games.localLastFinishedDraw(localId);
-    if (lastFinished) return this.compose(lastFinished, true);
-    return { finished: false, game: null, draw: null, winners: [], winnerCards: [] };
+    if (lastFinished)
+      return { ...(await this.compose(lastFinished, true)), nextGame, serverNow };
+    return {
+      finished: false,
+      game: null,
+      draw: null,
+      winners: [],
+      winnerCards: [],
+      nextGame,
+      serverNow,
+    };
   }
 
   async roomState(roomId: string, token: string) {
     this.assertToken(token);
+    const serverNow = new Date().toISOString();
     if (!roomId || !UUID_PATTERN.test(roomId)) {
       return {
         finished: false,
@@ -79,14 +94,27 @@ export class ObsService {
         draw: null,
         winners: [],
         winnerCards: [],
+        nextGame: null,
+        serverNow,
         notice: 'La vista OBS requiere una sala válida.',
       };
     }
+    const nextGame = await this.games.nextRoomGame(roomId);
     const active = await this.games.activeRoomDraw(roomId);
-    if (active && this.isLive(active)) return this.compose(active, false);
+    if (active && this.isLive(active))
+      return { ...(await this.compose(active, false)), nextGame, serverNow };
     const lastFinished = await this.games.roomLastFinishedDraw(roomId);
-    if (lastFinished) return this.compose(lastFinished, true);
-    return { finished: false, game: null, draw: null, winners: [], winnerCards: [] };
+    if (lastFinished)
+      return { ...(await this.compose(lastFinished, true)), nextGame, serverNow };
+    return {
+      finished: false,
+      game: null,
+      draw: null,
+      winners: [],
+      winnerCards: [],
+      nextGame,
+      serverNow,
+    };
   }
 
   /**
