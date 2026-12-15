@@ -4,13 +4,21 @@ import { useEffect, useRef, useState } from "react";
 
 type Ball = { n: number; x: number; y: number; vx: number; vy: number };
 
-export default function NeumaticBallMachine({ active, current }: { active: boolean; current: number | null }) {
+export default function NeumaticBallMachine({ active, current, resetKey }: { active: boolean; current: number | null; resetKey?: string | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [transferVisible, setTransferVisible] = useState(false);
   const [visibleCurrent, setVisibleCurrent] = useState<number | null>(current);
 
   useEffect(() => {
-    if (current === null) { setVisibleCurrent(null); return; }
+    setVisibleCurrent(current);
+    setTransferVisible(false);
+  }, [resetKey]);
+
+  useEffect(() => {
+    // Durante el traspaso la API deja `current` en null unos instantes.\
+    // Conservamos la última balota visible para evitar un círculo vacío\
+    // tanto en el tablero como en OBS; se reemplaza cuando llega la siguiente.
+    if (current === null) return;
     const timer = window.setTimeout(() => setVisibleCurrent(current), 500);
     return () => window.clearTimeout(timer);
   }, [current]);

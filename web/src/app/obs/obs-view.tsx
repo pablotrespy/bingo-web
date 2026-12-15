@@ -25,6 +25,7 @@ type Winner = {
   prizeShare?: string | number;
   prizeTotal?: string | number;
   calledNumbers?: number[];
+  wonAt?: string | null;
 };
 
 type WinnerCard = {
@@ -79,10 +80,17 @@ type Stage = {
   stage: "idle" | "line" | "lineShown" | "winner" | "result" | "done";
 };
 
+type AudioItem =
+  | { clip: string; speechFallback?: string }
+  | { speech: string };
+
 // Reproduce los audios de la vista OBS de a uno, para que los anuncios no se
-// pisen entre sí (balota nueva justo cuando suena línea/bingo/fin).
+// pisen entre sí (balota nueva justo cuando suena línea/bingo/fin). El anuncio
+// de los cartones ganadores llega como WAV generado por la API, porque la
+// fuente de navegador de OBS (CEF) no reproduce speechSynthesis; si ese audio
+// falla, se usa la voz del navegador como respaldo.
 class ObsAudioQueue {
-  private queue: string[] = [];
+  private queue: AudioItem[] = [];
   private cache = new Map<string, HTMLAudioElement>();
   private playing = false;
   private blocked = false;
@@ -90,7 +98,13 @@ class ObsAudioQueue {
   play(urls: string[]) {
     const valid = urls.filter(Boolean);
     if (!valid.length) return;
-    this.queue.push(...valid);
+    this.queue.push(...valid.map((clip) => ({ clip })));
+    this.next();
+  }
+
+  announce(clip: string, speechFallback: string) {
+    if (!clip && !speechFallback) return;
+    this.queue.push(clip ? { clip, speechFallback } : { speech: speechFallback });
     this.next();
   }
 
@@ -114,24 +128,40 @@ class ObsAudioQueue {
 
   private next() {
     if (this.playing || this.blocked) return;
-    const url = this.queue.shift();
-    if (!url) return;
-    const element = this.element(url);
+    const item = this.queue.shift();
+    if (!item) return;
+    if ("speech" in item) {
+      this.speak(item.speech);
+      return;
+    }
+    const element = this.element(item.clip);
     this.playing = true;
     let settled = false;
     let watchdog: number | null = null;
-    const release = () => {
-      if (settled) return;
-      settled = true;
+    const cleanup = () => {
       if (watchdog !== null) window.clearTimeout(watchdog);
       element.onended = null;
       element.onerror = null;
       this.playing = false;
+    };
+    const release = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       this.next();
     };
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      // Si el WAV del anuncio no se pudo cargar, se intenta la voz del
+      // navegador; en OBS quedará en silencio, pero no se traba la cola.
+      if (item.speechFallback) this.speak(item.speechFallback);
+      else this.next();
+    };
     element.onended = release;
-    element.onerror = release;
-    watchdog = window.setTimeout(release, 10000);
+    element.onerror = fail;
+    watchdog = window.setTimeout(fail, 30000);
     try {
       element.currentTime = 0;
     } catch {
@@ -142,19 +172,46 @@ class ObsAudioQueue {
       result.catch((error: unknown) => {
         if (settled) return;
         settled = true;
-        if (watchdog !== null) window.clearTimeout(watchdog);
-        element.onended = null;
-        element.onerror = null;
-        this.playing = false;
+        cleanup();
         if (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "NotAllowedError") {
           // Autoplay bloqueado: se reintenta con el primer clic/tecla.
           this.blocked = true;
-          this.queue.unshift(url);
+          this.queue.unshift(item);
+        } else if (item.speechFallback) {
+          this.speak(item.speechFallback);
         } else {
           this.next();
         }
       });
     }
+  }
+
+  private speak(message: string) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      this.next();
+      return;
+    }
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(message);
+    utterance.lang = "es-CO";
+    utterance.rate = 0.85;
+    this.playing = true;
+    let settled = false;
+    let watchdog: number | null = null;
+    const release = () => {
+      if (settled) return;
+      settled = true;
+      if (watchdog !== null) window.clearTimeout(watchdog);
+      utterance.onend = null;
+      utterance.onerror = null;
+      this.playing = false;
+      this.next();
+    };
+    utterance.onend = release;
+    utterance.onerror = release;
+    watchdog = window.setTimeout(release, Math.max(4000, message.length * 160));
+    synth.speak(utterance);
   }
 }
 
@@ -183,6 +240,21 @@ function normalizeGrid(grid: WinnerCard["grid"]): (number | null)[][] | null {
   return null;
 }
 
+// El tablero ya no habla: el anuncio sale solo por OBS. La fuente de navegador
+// de OBS no reproduce speechSynthesis, así que el audio se genera en la API y
+// se reproduce como WAV; la voz del navegador queda solo como respaldo.
+function winnerAnnouncement(cards: number[]) {
+  const numbers = cards.filter((number) => Number.isFinite(number));
+  if (!numbers.length) return "";
+  const label = numbers.length === 1 ? "Cartón ganador" : "Cartones ganadores";
+  return `${label}: ${numbers.join(", ")}.`;
+}
+
+function announcementClip(type: "line" | "bingo", cards: number[], token: string) {
+  const list = encodeURIComponent(cards.join(","));
+  return `${API_URL}/obs/audio/announce?type=${type}&cards=${list}&token=${encodeURIComponent(token)}`;
+}
+
 export default function ObsView({ localId, roomId, token }: { localId: string; roomId: string; token: string }) {
   const [state, setState] = useState<ObsState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -202,6 +274,12 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
   latestStateRef.current = state;
 
   const audioRef = useRef<ObsAudioQueue | null>(null);
+  const announcedRef = useRef<Set<string>>(new Set());
+  const countdownRef = useRef<{ gameId: string | null; intro: boolean; last: number | null }>({
+    gameId: null,
+    intro: false,
+    last: null,
+  });
   const getAudio = () => {
     if (!audioRef.current) audioRef.current = new ObsAudioQueue();
     return audioRef.current;
@@ -300,6 +378,10 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
   const serverNowMs = nowMs > 0 && clockSkewMs !== 0 ? nowMs + clockSkewMs : nowMs;
   const nextGameRemaining = nextGame?.bingoAt && serverNowMs > 0 ? Date.parse(nextGame.bingoAt) - serverNowMs : null;
   const nextGameCountdown = formatCountdown(nextGameRemaining);
+  const boardRemaining = boardGame?.bingoAt && serverNowMs > 0 ? Date.parse(boardGame.bingoAt) - serverNowMs : null;
+  const startCountdown = !drawStarted && boardRemaining != null && boardRemaining >= 0 && boardRemaining <= 5000
+    ? Math.max(1, Math.ceil(boardRemaining / 1000))
+    : null;
 
   const winnerGridMap = useMemo(() => {
     const map = new Map<number, (number | null)[][]>();
@@ -378,6 +460,8 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       }
       return;
     }
+    // El popup no espera a que la balota quede marcada: en OBS el sondeo es de
+    // 1 s y esa ventana es demasiado corta, así que se dispara con el premio.
     if (bingoSolved && (stage.stage === "idle" || stage.stage === "lineShown")) {
       stage.stage = "winner";
       setOverlay({ kind: "winner", gameId: sectionGameId });
@@ -387,7 +471,7 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       stage.stage = "line";
       setOverlay({ kind: "line", gameId: sectionGameId });
     }
-  }, [sectionGameId, finished, called.length, bingoSolved, lineSolved, linePreviewCards.length, winners.length]);
+  }, [sectionGameId, finished, called.length, current, bingoSolved, lineSolved, linePreviewCards.length, winners.length]);
 
   useEffect(() => {
     const audio = getAudio();
@@ -437,13 +521,18 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       return;
     }
     if (called.length > tracker.count) {
-      const fresh = called.slice(tracker.count);
+      // La lista de llamadas confirmadas es la fuente estable del audio en OBS.
+      // No dependemos de `current`, porque esa balota puede desaparecer entre
+      // dos sondeos mientras pasa al serpentín/tablero.
+      const freshNumbers = called.slice(tracker.count);
       tracker.count = called.length;
-      audio.play(fresh.map(numberClip));
+      audio.play(freshNumbers.map(numberClip));
     }
     if (lineDone && !tracker.line) {
       tracker.line = true;
-      audio.play(bingoSolved ? [LINE_CLIP] : [LINE_CLIP, SEGUIMOS_CLIP]);
+      // "Seguimos para bingo" ya no se encola aquí: se reproduce al terminar
+      // el popup de línea para que coincida con la reanudación del sorteo.
+      audio.play([LINE_CLIP]);
     }
     if (bingoSolved && !tracker.bingo) {
       tracker.bingo = true;
@@ -463,6 +552,17 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
     }
     const count = bingo.filter((winner) => gridMap.has(Number(winner.cardNumber))).length;
     const pages = Math.max(1, Math.ceil(count / 2));
+    const announcedCards = bingo
+      .filter((winner) => gridMap.has(Number(winner.cardNumber)))
+      .map((winner) => Number(winner.cardNumber));
+    const announcementKey = `${overlay.gameId}:bingo:${announcedCards.join(",")}`;
+    if (announcedCards.length && !announcedRef.current.has(announcementKey)) {
+      announcedRef.current.add(announcementKey);
+      getAudio().announce(
+        announcementClip("bingo", announcedCards, token),
+        winnerAnnouncement(announcedCards),
+      );
+    }
     setOverlayPage(0);
     const rotate = pages > 1 ? window.setInterval(() => setOverlayPage((page) => (page + 1) % pages), 5000) : null;
     const timer = window.setTimeout(() => {
@@ -475,7 +575,7 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       if (rotate) window.clearInterval(rotate);
       window.clearTimeout(timer);
     };
-  }, [overlay]);
+  }, [overlay, token]);
 
   useEffect(() => {
     if (overlay?.kind !== "line") return;
@@ -488,6 +588,17 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
     }
     const count = line.filter((winner) => gridMap.has(Number(winner.cardNumber))).length;
     const pages = Math.max(1, Math.ceil(count / 2));
+    const announcedCards = line
+      .filter((winner) => gridMap.has(Number(winner.cardNumber)))
+      .map((winner) => Number(winner.cardNumber));
+    const announcementKey = `${overlay.gameId}:line:${announcedCards.join(",")}`;
+    if (announcedCards.length && !announcedRef.current.has(announcementKey)) {
+      announcedRef.current.add(announcementKey);
+      getAudio().announce(
+        announcementClip("line", announcedCards, token),
+        winnerAnnouncement(announcedCards),
+      );
+    }
     setOverlayPage(0);
     const rotate = pages > 1 ? window.setInterval(() => setOverlayPage((page) => (page + 1) % pages), 5000) : null;
     const timer = window.setTimeout(() => {
@@ -500,6 +611,10 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
         setOverlay(null);
         return;
       }
+      // La voz "seguimos para bingo" suena al cerrar el popup de línea. La
+      // extracción real la retoma el motor (pausa 19 s), así que el audio
+      // termina antes de que vuelva a salir una balota.
+      if (!bingoNow && !latest?.finished) getAudio().play([SEGUIMOS_CLIP]);
       if (latest?.finished && hasWinners) {
         stage.stage = "result";
         setOverlay({ kind: "result", gameId: overlay.gameId });
@@ -517,7 +632,7 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       if (rotate) window.clearInterval(rotate);
       window.clearTimeout(timer);
     };
-  }, [overlay]);
+  }, [overlay, token]);
 
   useEffect(() => {
     if (overlay?.kind !== "result") return;
@@ -540,6 +655,32 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       window.clearTimeout(timer);
     };
   }, [overlay]);
+
+  // Cuenta regresiva de inicio en OBS (igual que mesa de control), para llamar
+  // la atención antes de que arranque el sorteo automático.
+  useEffect(() => {
+    const gameId = boardGame?.id ?? null;
+    const tracker = countdownRef.current;
+    if (tracker.gameId !== gameId) {
+      tracker.gameId = gameId;
+      tracker.intro = false;
+      tracker.last = null;
+    }
+    if (!gameId || drawStarted) return;
+    const audio = getAudio();
+    const clip = (params: string) =>
+      `${API_URL}/obs/audio/announce?${params}&token=${encodeURIComponent(token)}`;
+    // Intro unos segundos antes para que no tape los números 5..1.
+    if (!tracker.intro && boardRemaining != null && boardRemaining >= 8000 && boardRemaining <= 11000) {
+      tracker.intro = true;
+      audio.play([clip("type=countdown-intro")]);
+    }
+    if (startCountdown == null) return;
+    if (tracker.last !== startCountdown) {
+      tracker.last = startCountdown;
+      audio.play([clip(`type=countdown&n=${startCountdown}`)]);
+    }
+  }, [boardGame?.id, drawStarted, startCountdown, boardRemaining, token]);
 
   useEffect(() => {
     if (drawStarted) return;
@@ -589,7 +730,8 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
           called={called}
           current={current}
           roomName={boardGame?.roomName}
-          machineActive={drawStarted}
+          machineActive={Boolean(boardGame)}
+          startCountdown={startCountdown}
           emptyOverlay={
             state && !boardGame ? (
               <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/70 text-center">

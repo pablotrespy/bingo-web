@@ -40,6 +40,7 @@ export default function TableroPage() {
   const [resultGameId, setResultGameId] = useState<string | null>(null);
   const [winnerPopup, setWinnerPopup] = useState<WinnerPopup | null>(null);
   const [prizeIndex, setPrizeIndex] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [winnerPage, setWinnerPage] = useState(0);
   const winnerPopupRef = useRef<WinnerPopup | null>(null);
   winnerPopupRef.current = winnerPopup;
@@ -61,6 +62,9 @@ export default function TableroPage() {
       localStorage.removeItem(`bingo-winners-${params.localId}`);
       if (winnerPopup.type === "bingo")
         sessionStorage.setItem(`bingo-popup-closed-bingo-${params.localId}`, winnerPopup.gameId ?? "");
+      if (winnerPopup.type === "line" && winnerPopup.gameId) {
+        sessionStorage.setItem(`bingo-line-shown-${params.localId}`, winnerPopup.gameId);
+      }
     }, remaining);
     if (winnerPopup.cards.length <= 2) return () => window.clearTimeout(expiry);
     const timer = window.setInterval(
@@ -84,8 +88,14 @@ export default function TableroPage() {
         .then((data) => {
           if (data?.id) {
             const previousGameId = activeGameIdRef.current;
-            if (previousGameId && previousGameId !== data.id) {
+            const selectedStored = localStorage.getItem(`bingo-selected-game-${params.localId}`);
+            const changed =
+              (previousGameId && previousGameId !== data.id) ||
+              (!previousGameId && !!selectedStored && selectedStored !== data.id);
+            if (changed) {
               sessionStorage.removeItem(`bingo-popup-closed-bingo-${params.localId}`);
+              sessionStorage.removeItem(`bingo-line-shown-${params.localId}`);
+              localStorage.removeItem(`bingo-winners-${params.localId}`);
               if (resultHideTimerRef.current) {
                 window.clearTimeout(resultHideTimerRef.current);
                 resultHideTimerRef.current = null;
@@ -94,6 +104,7 @@ export default function TableroPage() {
                 window.clearInterval(resultPageTimerRef.current);
                 resultPageTimerRef.current = null;
               }
+              setWinnerPopup(null);
               setResultPopup(null);
               setResultPage(0);
               setResultGameId(null);
@@ -116,6 +127,8 @@ export default function TableroPage() {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const gameId = localStorage.getItem(`bingo-selected-game-${params.localId}`);
       if (!gameId) return;
+      const activeGameId = activeGameIdRef.current;
+      if (activeGameId && gameId !== activeGameId) return;
       const token = localStorage.getItem("bingo_access_token");
       fetch(`http://localhost:3000/games/${gameId}/draw`, {
         headers: { Authorization: `Bearer ${token ?? ""}` },
@@ -132,7 +145,9 @@ export default function TableroPage() {
             sessionStorage.setItem(`bingo-popup-closed-bingo-${params.localId}`, gameId);
             return;
           }
-          if (!Boolean(data.finished) && data.bingoBp == null && data.bingoBc == null) return;
+          const lineDone = data.lineBp != null && data.lineBc != null;
+          const bingoDone = data.bingoBp != null && data.bingoBc != null;
+          if (!Boolean(data.finished) && !lineDone && !bingoDone) return;
           return Promise.all([
             fetch(`http://localhost:3000/games/${gameId}/winners`, {
               headers: { Authorization: `Bearer ${token ?? ""}` },
@@ -141,22 +156,49 @@ export default function TableroPage() {
               headers: { Authorization: `Bearer ${token ?? ""}` },
             }).then((response) => (response.ok ? response.json() : [])),
           ]).then(([winners, cards]) => {
-            const bingoNumbers = (
-              winners as { prizeType?: string; cardNumber: number; calledNumbers?: number[] }[]
-            ).filter((item) => item.prizeType === "bingo");
+            const winnerRows = winners as {
+              prizeType?: string;
+              cardNumber: number;
+              calledNumbers?: number[];
+            }[];
+            const bingoNumbers = winnerRows.filter((item) => item.prizeType === "bingo");
+            const lineNumbers = winnerRows.filter((item) => item.prizeType === "line");
             const cardMap = new Map(
               (cards as { cardNumber: number; grid: (number | null)[][] | string }[]).map((card) => [
                 Number(card.cardNumber),
                 { ...card, grid: typeof card.grid === "string" ? JSON.parse(card.grid) : card.grid },
               ]),
             );
-            const winnerCards = bingoNumbers
-              .map((item) => cardMap.get(Number(item.cardNumber)))
-              .filter((card): card is { cardNumber: number; grid: (number | null)[][] } => Boolean(card));
+            const cardsFor = (rows: typeof winnerRows) =>
+              rows
+                .map((item) => cardMap.get(Number(item.cardNumber)))
+                .filter((card): card is { cardNumber: number; grid: (number | null)[][] } => Boolean(card));
+            const winnerCards = cardsFor(bingoNumbers);
+            const lineCards = cardsFor(lineNumbers);
+            // El popup de línea lo resuelve el servidor: antes dependía de que la
+            // mesa de control estuviera abierta y escribiera el localStorage, así
+            // que con la mesa cerrada el tablero nunca lo mostraba.
+            const lineShownGame = sessionStorage.getItem(`bingo-line-shown-${params.localId}`);
+            if (!Boolean(data.finished) && !winnerCards.length && lineCards.length && lineShownGame !== gameId) {
+              sessionStorage.setItem(`bingo-line-shown-${params.localId}`, gameId);
+              setWinnerPopup({
+                type: "line",
+                gameId,
+                cards: lineCards,
+                called: lineNumbers[0]?.calledNumbers ?? data.calledNumbers ?? [],
+                expiresAt: Date.now() + 15000,
+              });
+            }
+            // El bingo se anuncia cuando termina la pausa de celebración
+            // (la balota deja de estar "en curso"), igual que en OBS.
+            if (winnerCards.length && data.current !== null && !Boolean(data.finished)) return;
             const closedGameId = sessionStorage.getItem(`bingo-popup-closed-bingo-${params.localId}`);
             if (winnerCards.length) {
               setDrawFinished(true);
               setResultGameId(gameId);
+              // Al cargar otra jugada (o recargar), si el popup ya se cerró antes
+              // igual mostramos el resumen final de esa misma jugada.
+              if (closedGameId === gameId && resultShownForRef.current !== gameId) setResultGameId(gameId);
             }
             if (winnerCards.length && closedGameId !== gameId) {
               const previous = winnerPopupRef.current;
@@ -185,6 +227,8 @@ export default function TableroPage() {
     if (!resultGameId) return;
     const gameId = resultGameId;
     if (resultShownForRef.current === gameId) return;
+    const activeGameId = activeGameIdRef.current;
+    if (activeGameId && activeGameId !== gameId) return;
     const winnerExpiresAt = winnerExpiresRef.current;
     const delay = winnerExpiresAt ? Math.max(0, winnerExpiresAt - Date.now()) + 400 : 20000;
     const token = localStorage.getItem("bingo_access_token");
@@ -281,8 +325,11 @@ export default function TableroPage() {
             setWinnerPopup(null);
             localStorage.removeItem(`bingo-winners-${params.localId}`);
           } else {
-            setWinnerPopup(popup.expiresAt > Date.now() ? popup : null);
-            if (popup.expiresAt <= Date.now()) localStorage.removeItem(`bingo-winners-${params.localId}`);
+            const alive = popup.expiresAt > Date.now();
+            setWinnerPopup(alive ? popup : null);
+            if (alive && popup.gameId)
+              sessionStorage.setItem(`bingo-line-shown-${params.localId}`, popup.gameId);
+            if (!alive) localStorage.removeItem(`bingo-winners-${params.localId}`);
           }
         } catch {
           setWinnerPopup(null);
@@ -344,7 +391,11 @@ export default function TableroPage() {
             setCalled(numbers);
             setCurrent(rawCurrent);
             setDrawStarted(Boolean(data.started) || numbers.length > 0);
-            setLineDone(localStorage.getItem(`bingo-phase-${params.localId}`) === "bingo");
+            // La línea sale del servidor; antes dependía de la mesa de control.
+            setLineDone(
+              (data.lineBp != null && data.lineBc != null) ||
+                localStorage.getItem(`bingo-phase-${params.localId}`) === "bingo",
+            );
             loadGame();
           } else {
             setGame(null);
@@ -390,6 +441,10 @@ export default function TableroPage() {
     const timer = window.setInterval(() => setPrizeIndex((previous) => (previous + 1) % 2), 5000);
     return () => window.clearInterval(timer);
   }, [drawStarted]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
   const localHref =
     params.localId === "virtual"
       ? `/organizations/${params.id}`
@@ -401,6 +456,10 @@ export default function TableroPage() {
       : drawStarted
         ? "Jugando a Línea"
         : null;
+  const countdownRemaining = game?.bingoAt ? new Date(game.bingoAt).getTime() - nowMs : null;
+  const startCountdown = !drawStarted && !drawFinished && countdownRemaining != null && countdownRemaining >= 0 && countdownRemaining <= 5000
+    ? Math.max(1, Math.ceil(countdownRemaining / 1000))
+    : null;
   return (
     <main className="min-h-screen bg-slate-950 p-3 text-white sm:p-6 min-[1800px]:p-8">
       <div className="mx-auto max-w-[1500px] min-[1800px]:max-w-[1900px]">
@@ -430,6 +489,7 @@ export default function TableroPage() {
           current={current}
           roomName={game?.roomName}
           machineActive={Boolean(game)}
+          startCountdown={startCountdown}
         />
         <div className="mt-4 flex justify-center">
           <Link href={localHref} className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300">

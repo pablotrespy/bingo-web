@@ -20,6 +20,10 @@ import {
 const ENGINE_LOCK_KEY = 744018730;
 const TICK_MS = 1000;
 const CELEBRATION_MS = 15_000;
+// Pausa de la extracción al cantar línea: el popup de premio dura 15 s en el
+// tablero y en OBS; se dejan ~4 s extra para que el audio "seguimos para bingo"
+// termine antes de que vuelva a salir la siguiente balota.
+const LINE_PAUSE_MS = 19_000;
 const RESULT_PAGE_MS = 15_000;
 const RESULT_MIN_PAGES = 2;
 const POST_RESULT_MS = 30_000;
@@ -241,6 +245,10 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
       }
       return 'busy';
     }
+    if (onAir.current !== null) {
+      await this.callBall(room, onAir, client);
+      return 'busy';
+    }
     if (onAir.bingoDetectedAt) {
       if (onAir.finishAt && now >= Date.parse(onAir.finishAt)) {
         await client.query(
@@ -284,7 +292,23 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
     client: PoolClient,
   ) {
     const now = Date.now();
-    const gap = Math.max(1, Number(room.ballSeconds)) * 1000;
+    // El intervalo operativo acordado entre balotas es fijo: 4 segundos.
+    // No depender de una configuración antigua de la sala evita que una
+    // jugada existente vuelva a extraer balotas cada 8 segundos u otro valor.
+    const gap = 4_000;
+    const markDelay = 3_500;
+    if (onAir.current !== null && onAir.calledAt) {
+      const elapsed = now - Date.parse(onAir.calledAt);
+      if (elapsed < markDelay) return;
+      const markedNumbers = [...onAir.calledNumbers, onAir.current];
+      await client.query(
+        `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=NULL,updated_at=now() WHERE game_id=$1`,
+        [onAir.id, JSON.stringify(markedNumbers)],
+      );
+      onAir.calledNumbers = markedNumbers;
+      onAir.current = null;
+      return;
+    }
     if (onAir.calledAt && now - Date.parse(onAir.calledAt) < gap) return;
     const called = Array.isArray(onAir.calledNumbers)
       ? onAir.calledNumbers.map((value) => Number(value))
@@ -333,11 +357,14 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
     const finishAt = firstBingo
       ? new Date(now + CELEBRATION_MS).toISOString()
       : onAir.finishAt;
+    const calledAt = new Date(
+      now + (lineCards.length && !firstBingo ? LINE_PAUSE_MS - gap : 0),
+    ).toISOString();
     await client.query(
-      `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=$3,called_at=now(),line_bp=$4,line_bc=$5,bingo_bp=$6,bingo_bc=$7,bingo_detected_at=$8,finish_at=$9,updated_at=now() WHERE game_id=$1`,
+      `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=$3,called_at=$10,line_bp=$4,line_bc=$5,bingo_bp=$6,bingo_bc=$7,bingo_detected_at=$8,finish_at=$9,updated_at=now() WHERE game_id=$1`,
       [
         onAir.id,
-        JSON.stringify(nextCalled),
+        JSON.stringify(called),
         ball,
         lineBp,
         lineBc,
@@ -345,11 +372,12 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
         bingoBc,
         detectedAt,
         finishAt,
+        calledAt,
       ],
     );
-    onAir.calledNumbers = nextCalled;
+    onAir.calledNumbers = called;
     onAir.current = ball;
-    onAir.calledAt = new Date(now).toISOString();
+    onAir.calledAt = calledAt;
     onAir.lineBp = lineBp;
     onAir.lineBc = lineBc;
     onAir.bingoBp = bingoBp;

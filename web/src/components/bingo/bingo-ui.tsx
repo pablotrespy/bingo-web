@@ -359,6 +359,7 @@ export function BingoBoardStage({
   current,
   roomName,
   machineActive,
+  startCountdown,
   emptyOverlay,
 }: {
   bingoAt?: string | null;
@@ -370,6 +371,7 @@ export function BingoBoardStage({
   current: number | null;
   roomName?: string | null;
   machineActive: boolean;
+  startCountdown?: number | null;
   emptyOverlay?: ReactNode;
 }) {
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -415,6 +417,15 @@ export function BingoBoardStage({
       </div>
 
       {emptyOverlay}
+
+      {startCountdown != null && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 text-center">
+          <div>
+            <p className="text-3xl font-black uppercase tracking-[0.25em] text-cyan-300">El bingo comienza en</p>
+            <p className="mt-2 text-8xl font-black tabular-nums text-amber-400">{startCountdown}</p>
+          </div>
+        </div>
+      )}
 
       <div
         className="pointer-events-none absolute bottom-10 right-[10px] z-10 flex flex-col items-center justify-start gap-1"
@@ -465,7 +476,7 @@ export function BingoBoardStage({
 
       <div className="grid gap-3 lg:grid-cols-[260px_1fr] min-[1800px]:grid-cols-[340px_1fr]">
         <aside className="order-first flex translate-x-0 flex-col items-center gap-3 pt-12 lg:items-center">
-          <NeumaticBallMachine active={machineActive} current={current} />
+          <NeumaticBallMachine active={machineActive} current={current} resetKey={bingoAt ?? null} />
           <div className="mt-1 w-[240px] max-w-[240px] rounded-xl border border-slate-500 bg-[#0b1f3a] px-0 py-1 text-center font-sans text-3xl font-black leading-tight tracking-tight whitespace-nowrap text-amber-400">
             {roomName ?? ""}
           </div>

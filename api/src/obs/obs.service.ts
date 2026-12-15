@@ -1,10 +1,6 @@
-import {
-  Injectable,
-  ServiceUnavailableException,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { timingSafeEqual } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
 import { GamesService } from '../games/games.service';
+import { assertObsToken } from './obs-token';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -35,20 +31,7 @@ export class ObsService {
   constructor(private readonly games: GamesService) {}
 
   private assertToken(token: string) {
-    const expected = process.env.OBS_TOKEN ?? '';
-    if (!expected) {
-      throw new ServiceUnavailableException(
-        'OBS no está configurado: falta OBS_TOKEN en el servidor',
-      );
-    }
-    const provided = Buffer.from(String(token ?? ''));
-    const secret = Buffer.from(expected);
-    if (
-      provided.length !== secret.length ||
-      !timingSafeEqual(provided, secret)
-    ) {
-      throw new UnauthorizedException('Token de OBS inválido');
-    }
+    assertObsToken(token);
   }
 
   async localState(localId: string, token: string) {
@@ -68,8 +51,10 @@ export class ObsService {
     }
     const nextGame = await this.games.nextLocalGame(localId);
     const active = await this.games.activeLocalDraw(localId);
-    if (active && this.isLive(active))
+    if (active && !active.finished && this.isLive(active))
       return { ...(await this.compose(active, false)), nextGame, serverNow };
+    if (nextGame)
+      return this.emptyState(nextGame, serverNow);
     const lastFinished = await this.games.localLastFinishedDraw(localId);
     if (lastFinished)
       return { ...(await this.compose(lastFinished, true)), nextGame, serverNow };
@@ -101,11 +86,25 @@ export class ObsService {
     }
     const nextGame = await this.games.nextRoomGame(roomId);
     const active = await this.games.activeRoomDraw(roomId);
-    if (active && this.isLive(active))
+    if (active && !active.finished && this.isLive(active))
       return { ...(await this.compose(active, false)), nextGame, serverNow };
+    if (nextGame)
+      return this.emptyState(nextGame, serverNow);
     const lastFinished = await this.games.roomLastFinishedDraw(roomId);
     if (lastFinished)
       return { ...(await this.compose(lastFinished, true)), nextGame, serverNow };
+    return {
+      finished: false,
+      game: null,
+      draw: null,
+      winners: [],
+      winnerCards: [],
+      nextGame,
+      serverNow,
+    };
+  }
+
+  private emptyState(nextGame: unknown, serverNow: string) {
     return {
       finished: false,
       game: null,
