@@ -53,11 +53,13 @@ export class ObsService {
     const active = await this.games.activeLocalDraw(localId);
     if (active && !active.finished && this.isLive(active))
       return { ...(await this.compose(active, false)), nextGame, serverNow };
-    if (nextGame)
-      return this.emptyState(nextGame, serverNow);
+    // Mostrar el resultado de la última jugada finalizada aunque ya exista la
+    // siguiente en cola (si no, OBS se queda en "Próxima jugada" y pierde el popup).
     const lastFinished = await this.games.localLastFinishedDraw(localId);
     if (lastFinished)
       return { ...(await this.compose(lastFinished, true)), nextGame, serverNow };
+    if (nextGame)
+      return this.emptyState(nextGame, serverNow);
     return {
       finished: false,
       game: null,
@@ -88,11 +90,13 @@ export class ObsService {
     const active = await this.games.activeRoomDraw(roomId);
     if (active && !active.finished && this.isLive(active))
       return { ...(await this.compose(active, false)), nextGame, serverNow };
-    if (nextGame)
-      return this.emptyState(nextGame, serverNow);
+    // Mostrar el resultado de la última jugada finalizada aunque ya exista la
+    // siguiente en cola (si no, OBS se queda en "Próxima jugada" y pierde el popup).
     const lastFinished = await this.games.roomLastFinishedDraw(roomId);
     if (lastFinished)
       return { ...(await this.compose(lastFinished, true)), nextGame, serverNow };
+    if (nextGame)
+      return this.emptyState(nextGame, serverNow);
     return {
       finished: false,
       game: null,

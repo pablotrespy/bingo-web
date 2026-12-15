@@ -136,7 +136,7 @@ function ResultCardGrid({
   const lastCalled = calledNumbers[calledNumbers.length - 1];
   return (
     <div className={`rounded-lg bg-white ${cardCount === 1 ? "mx-auto w-full max-w-4xl" : ""}`}>
-      <p className={`mb-2 text-center font-black text-black ${cardCount === 1 ? "text-4xl" : "text-2xl"}`}>
+      <p className={`mb-2 text-center font-black text-black ${cardCount === 1 ? "text-4xl" : "text-3xl"}`}>
         Cartón {cardNumber} · $ {formatMoney(prize)}
       </p>
       {Array.isArray(grid)
@@ -246,9 +246,9 @@ export function WinnerCardsPopup({
   const currentPage = Math.min(page, pages - 1);
   const visible = cards.slice(currentPage * 2, currentPage * 2 + 2);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border-2 border-yellow-400 bg-slate-950 p-5 text-white">
-        <h2 className="text-center text-3xl font-black text-yellow-300">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3">
+      <div className="max-h-[94vh] w-full max-w-7xl overflow-y-auto rounded-2xl border-2 border-yellow-400 bg-slate-950 p-4 text-white sm:p-5">
+        <h2 className="text-center text-3xl font-black text-yellow-300 sm:text-4xl">
           {type === "line" ? "PREMIO DE LÍNEA" : "PREMIO DE BINGO"}
         </h2>
         <p className="mt-2 text-center text-xl font-black text-cyan-300">
@@ -361,6 +361,7 @@ export function BingoBoardStage({
   machineActive,
   startCountdown,
   emptyOverlay,
+  showRoomName = true,
 }: {
   bingoAt?: string | null;
   phase?: string | null;
@@ -373,6 +374,7 @@ export function BingoBoardStage({
   machineActive: boolean;
   startCountdown?: number | null;
   emptyOverlay?: ReactNode;
+  showRoomName?: boolean;
 }) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -387,7 +389,7 @@ export function BingoBoardStage({
     return () => observer.disconnect();
   }, []);
 
-  const tubeBalls = useMemo(() => called.slice(-8).reverse(), [called]);
+  const tubeBalls = useMemo(() => called.slice(-9).reverse(), [called]);
   const layout = useMemo(
     () => computeTubeLayout(tubeBalls.length, size.width, size.height),
     [tubeBalls.length, size.width, size.height],
@@ -475,11 +477,13 @@ export function BingoBoardStage({
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[260px_1fr] min-[1800px]:grid-cols-[340px_1fr]">
-        <aside className="order-first flex translate-x-0 flex-col items-center gap-3 pt-12 lg:items-center">
+        <aside className={`order-first flex translate-x-0 flex-col items-center gap-3 lg:items-center ${showRoomName ? "pt-12" : "pt-12"}`}>
           <NeumaticBallMachine active={machineActive} current={current} resetKey={bingoAt ?? null} />
-          <div className="mt-1 w-[240px] max-w-[240px] rounded-xl border border-slate-500 bg-[#0b1f3a] px-0 py-1 text-center font-sans text-3xl font-black leading-tight tracking-tight whitespace-nowrap text-amber-400">
-            {roomName ?? ""}
-          </div>
+          {showRoomName ? (
+            <div className="mt-1 w-[240px] max-w-[240px] rounded-xl border border-slate-500 bg-[#0b1f3a] px-0 py-1 text-center font-sans text-3xl font-black leading-tight tracking-tight whitespace-nowrap text-amber-400">
+              {roomName ?? ""}
+            </div>
+          ) : null}
         </aside>
         <div className="grid grid-cols-10 gap-0 overflow-hidden rounded-xl border-2 border-[#00D9FF] bg-[#030609]">
           {Array.from({ length: 90 }, (_, index) => index + 1).map((number) => (

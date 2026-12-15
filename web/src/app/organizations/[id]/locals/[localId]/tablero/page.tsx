@@ -114,6 +114,26 @@ export default function TableroPage() {
             activeGameIdRef.current = data.id;
             localStorage.setItem(`bingo-selected-game-${params.localId}`, data.id);
             localStorage.setItem(`bingo-draw-game-${params.localId}`, data.id);
+          } else {
+            // No reutilizar datos locales de una jugada anterior al recargar.
+            activeGameIdRef.current = "";
+            setWinnerPopup(null);
+            setResultPopup(null);
+            setResultGameId(null);
+            setResultPage(0);
+            setCalled([]);
+            setCurrent(null);
+            setGame(null);
+            setLineDone(false);
+            setDrawStarted(false);
+            setDrawFinished(false);
+            resultShownForRef.current = null;
+            localStorage.removeItem(`bingo-selected-game-${params.localId}`);
+            localStorage.removeItem(`bingo-draw-game-${params.localId}`);
+            localStorage.removeItem(`bingo-draw-${params.localId}`);
+            localStorage.removeItem(`bingo-marked-${params.localId}`);
+            localStorage.removeItem(`bingo-winners-${params.localId}`);
+            localStorage.removeItem(`bingo-phase-${params.localId}`);
           }
         })
         .catch(() => undefined);
@@ -315,6 +335,7 @@ export default function TableroPage() {
     const loadSequenceRef = { current: 0 };
     const load = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (activeGameIdRef.current === null) return;
       if (winnerPopupRef.current) return;
       const sequence = ++loadSequenceRef.current;
       const popupSaved = localStorage.getItem(`bingo-winners-${params.localId}`);
