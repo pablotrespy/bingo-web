@@ -36,7 +36,7 @@ export class ObsAudioController {
       const value = Number(n);
       const text = this.audio.countdownNumber(value);
       if (!text) {
-        throw new BadRequestException('El conteo debe estar entre 1 y 5');
+        throw new BadRequestException('El conteo debe estar entre 1 y 6');
       }
       // Un poco más rápido para que cada número quepa dentro del segundo.
       const file = await this.audio.synthesize(text, 4);

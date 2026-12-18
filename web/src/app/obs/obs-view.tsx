@@ -490,8 +490,10 @@ export default function ObsView({ localId, roomId, token, replayGameId = "" }: {
   const nextGameRemaining = nextGame?.bingoAt && serverNowMs > 0 ? Date.parse(nextGame.bingoAt) - serverNowMs : null;
   const nextGameCountdown = formatCountdown(nextGameRemaining);
   const boardRemaining = boardGame?.bingoAt && serverNowMs > 0 ? Date.parse(boardGame.bingoAt) - serverNowMs : null;
-  const startCountdown = !drawStarted && boardRemaining != null && boardRemaining >= 0 && boardRemaining <= 5000
-    ? Math.max(1, Math.ceil(boardRemaining / 1000))
+  // Misma base que el overlay (floor): el audio se dispara en el mismo segundo
+  // que muestra el cronómetro, evitando que la voz vaya un número atrasada.
+  const startCountdown = !drawStarted && boardRemaining != null && boardRemaining >= 0 && boardRemaining < 7000
+    ? Math.floor(boardRemaining / 1000)
     : null;
 
   const winnerGridMap = useMemo(() => {
@@ -783,12 +785,13 @@ export default function ObsView({ localId, roomId, token, replayGameId = "" }: {
     const audio = getAudio();
     const clip = (params: string) =>
       `${API_URL}/obs/audio/announce?${params}&token=${encodeURIComponent(token)}`;
-    // Intro unos segundos antes para que no tape los números 5..1.
-    if (!tracker.intro && boardRemaining != null && boardRemaining >= 8000 && boardRemaining <= 11000) {
+    // Intro unos segundos antes para que no tape los números 6..1.
+    if (!tracker.intro && boardRemaining != null && boardRemaining >= 9000 && boardRemaining <= 12000) {
       tracker.intro = true;
       audio.play([clip("type=countdown-intro")]);
     }
-    if (startCountdown == null) return;
+    // 6..1 sincronizado con el MM:SS del overlay; 0 no se canta.
+    if (startCountdown == null || startCountdown < 1 || startCountdown > 6) return;
     if (tracker.last !== startCountdown) {
       tracker.last = startCountdown;
       audio.play([clip(`type=countdown&n=${startCountdown}`)]);
@@ -859,7 +862,6 @@ export default function ObsView({ localId, roomId, token, replayGameId = "" }: {
                   <p className="mt-1 text-8xl font-black tabular-nums text-[#E50920] [text-shadow:0_0_18px_rgba(229,9,32,.6)] sm:text-9xl">{countdownTargetText}</p>
                   <p className="mt-2 max-w-2xl text-2xl font-bold text-slate-100 min-[1800px]:text-3xl">
                     {formatDate(countdownTarget.bingoAt)} - {formatTime(countdownTarget.bingoAt)}
-                    {countdownTarget.name ? ` · ${countdownTarget.name}` : ""}
                   </p>
                 </div>
               </div>

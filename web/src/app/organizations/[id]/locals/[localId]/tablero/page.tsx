@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { BingoBoardStage, ResultPopup, WinnerCardsPopup, type BingoResultCard } from "@/components/bingo/bingo-ui";
+import { BingoBoardStage, ResultPopup, WinnerCardsPopup, formatDate, formatTime, type BingoResultCard } from "@/components/bingo/bingo-ui";
 
 type WinnerPopup = {
   type: "line" | "bingo";
@@ -571,7 +571,11 @@ export default function TableroPage() {
                 <div className="flex aspect-[16/9] min-h-[300px] min-w-[480px] flex-col items-center justify-center rounded-2xl border-2 border-[#00D9FF] bg-[radial-gradient(circle_at_50%_0%,rgba(0,217,255,.2),transparent_52%),linear-gradient(180deg,rgba(8,20,37,.97),rgba(2,6,13,.97))] px-10 py-8 shadow-[0_0_30px_rgba(0,217,255,.4),0_0_70px_rgba(0,123,255,.2),inset_0_0_20px_rgba(0,217,255,.1)] sm:min-h-[360px] sm:min-w-[600px] min-[1800px]:min-h-[420px] min-[1800px]:min-w-[720px]">
                   <p className="text-3xl font-black uppercase tracking-[0.35em] text-[#FFD700] [text-shadow:0_0_14px_rgba(255,215,0,.45)] min-[1800px]:text-4xl">Próxima jugada en</p>
                   <p className="mt-1 text-8xl font-black tabular-nums text-[#E50920] [text-shadow:0_0_18px_rgba(229,9,32,.6)] sm:text-9xl">{nextGameCountdown}</p>
-                  {game.bingoAt && <p className="mt-2 text-2xl font-bold text-slate-100 min-[1800px]:text-3xl">{new Date(game.bingoAt).toLocaleString("es-CO", { timeZone: "America/Bogota", hour12: false })}</p>}
+                  {game.bingoAt && (
+                    <p className="mt-2 text-2xl font-bold text-slate-100 min-[1800px]:text-3xl">
+                      {formatDate(game.bingoAt)} - {formatTime(game.bingoAt)}
+                    </p>
+                  )}
                 </div>
               </div>
             ) : null
