@@ -17,6 +17,7 @@ type Winner = {
   customerDocument?: string | null;
   customerPhone?: string | null;
   salesPointName?: string | null;
+  paymentStatus?: "POR PAGAR" | "PAGADO" | null;
 };
 
 const today = () => {
@@ -87,7 +88,7 @@ export default function GanadoresPage() {
   };
 
   const download = () => {
-    const header = ["ID jugada", "Fecha", "Hora", "Tipo", "Sala", "C Ganador", "Premio ganado", "Ganador", "Cédula", "Teléfono"];
+    const header = ["ID jugada", "Fecha", "Hora", "Tipo", "Sala", "C Ganador", "Premio ganado", "Ganador", "Cédula", "Teléfono", "Estado"];
     const body = rows.map((w) => [
       w.gamePublicCode ?? "—",
       formatDate(w.gameBingoAt),
@@ -99,6 +100,7 @@ export default function GanadoresPage() {
       w.customerName ?? "No registrado",
       w.customerDocument ?? "No registrada",
       w.customerPhone ?? "No registrado",
+      w.paymentStatus ?? "POR PAGAR",
     ]);
     const csv = [header, ...body]
       .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(";"))
@@ -113,7 +115,7 @@ export default function GanadoresPage() {
 
   return (
     <main className="min-h-screen bg-slate-950 p-6 text-white">
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-[1600px]">
         <div className="flex items-center justify-between">
           <Link href={`${base}/ventas-caja`} className="text-cyan-300">← Volver a Ventas y Caja</Link>
           <div className="flex gap-1 rounded-lg border border-slate-700 p-1">
@@ -150,7 +152,7 @@ export default function GanadoresPage() {
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-950 text-xs uppercase text-slate-400">
                     <tr>
-                      {["ID jugada", "Fecha", "Hora", "Tipo", "Nombre de sala", "C Ganador", "Premio ganado", "Nombre del ganador", "Cédula", "Teléfono"].map((h) => (
+                      {["ID jugada", "Fecha", "Hora", "Tipo", "Nombre de sala", "C Ganador", "Premio ganado", "Nombre del ganador", "Cédula", "Teléfono", "Estado"].map((h) => (
                         <th key={h} className={h === "C Ganador" ? "w-20 px-2 py-3" : "px-4 py-3"}>{h}</th>
                       ))}
                     </tr>
@@ -172,6 +174,7 @@ export default function GanadoresPage() {
                         <td className="px-4 py-3">{w.customerName ?? "No registrado"}</td>
                         <td className="px-4 py-3">{w.customerDocument ?? "No registrada"}</td>
                         <td className="px-4 py-3">{w.customerPhone ?? "No registrado"}</td>
+                        <td className="whitespace-nowrap px-4 py-3"><span className={`inline-flex whitespace-nowrap rounded-md border px-2 py-1 text-[10px] font-bold ${w.paymentStatus === "PAGADO" ? "border-rose-400 text-rose-300" : "border-emerald-400 text-emerald-300"}`}>{w.paymentStatus ?? "POR PAGAR"}</span></td>
                       </tr>
                     ))}
                   </tbody>
