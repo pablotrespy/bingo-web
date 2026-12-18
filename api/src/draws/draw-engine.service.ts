@@ -20,10 +20,13 @@ import {
 const ENGINE_LOCK_KEY = 744018730;
 const TICK_MS = 1000;
 const CELEBRATION_MS = 15_000;
-// Pausa de la extracción al cantar línea: el popup de premio dura 15 s en el
-// tablero y en OBS; se dejan ~4 s extra para que el audio "seguimos para bingo"
-// termine antes de que vuelva a salir la siguiente balota.
-const LINE_PAUSE_MS = 19_000;
+// Ciclo de extracción: cada balota sale cada 4 s en total. Se muestra 3,5 s,
+// se canta y se marca, y 500 ms después sale la siguiente.
+const BALL_CYCLE_MS = 4_000;
+const BALL_MARK_DELAY_MS = 3_500;
+// Pausa al cantar línea, medida desde que la balota ganadora queda marcada:
+// 15 s de cartón + ~2,5 s de "seguimos para bingo" + 500 ms = 18 s.
+const LINE_PAUSE_MS = 18_000;
 const RESULT_PAGE_MS = 15_000;
 const RESULT_MIN_PAGES = 2;
 const POST_RESULT_MS = 30_000;
@@ -292,21 +295,116 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
     client: PoolClient,
   ) {
     const now = Date.now();
-    // El intervalo operativo acordado entre balotas es fijo: 4 segundos.
-    // No depender de una configuración antigua de la sala evita que una
-    // jugada existente vuelva a extraer balotas cada 8 segundos u otro valor.
-    const gap = 4_000;
-    const markDelay = 3_500;
+    // Ciclo fijo: la balota sale, se marca a los 3,5 s y la siguiente sale a
+    // los 4 s de ciclo (500 ms después de marcar). Para línea se abre una
+    // pausa desde el marcado para mostrar el cartón y anunciar "seguimos".
+    const gap = BALL_CYCLE_MS;
+    const markDelay = BALL_MARK_DELAY_MS;
     if (onAir.current !== null && onAir.calledAt) {
       const elapsed = now - Date.parse(onAir.calledAt);
       if (elapsed < markDelay) return;
-      const markedNumbers = [...onAir.calledNumbers, onAir.current];
+      // La balota ya se cantó y entra en calledNumbers: recién aquí se publica
+      // el premio, para que el cartón nunca aparezca antes de la balota.
+      const ball = Number(onAir.current);
+      const markedNumbers = [...onAir.calledNumbers.map(Number), ball];
+      const calledSet = new Set(markedNumbers);
+      const cards = await this.soldCards(onAir.id);
+      const lineCards =
+        onAir.lineBp == null
+          ? cards.filter((card) => hasLine(card.grid, calledSet))
+          : [];
+      const firstBingo =
+        onAir.bingoDetectedAt == null &&
+        cards.some((card) => hasBingo(card.grid, calledSet));
+      const bingoCards = firstBingo
+        ? cards.filter((card) => hasBingo(card.grid, calledSet))
+        : [];
+      const lineBp = lineCards.length ? ball : onAir.lineBp;
+      const lineBc = lineCards.length ? markedNumbers.length : onAir.lineBc;
+      const bingoBp = firstBingo ? ball : onAir.bingoBp;
+      const bingoBc = firstBingo ? markedNumbers.length : onAir.bingoBc;
+      const detectedAt = firstBingo
+        ? new Date(now).toISOString()
+        : onAir.bingoDetectedAt;
+      const finishAt = firstBingo
+        ? new Date(now + CELEBRATION_MS).toISOString()
+        : onAir.finishAt;
+      // Si hay línea, la pausa se mide desde el marcado (15 s cartón +
+      // "seguimos" + 500 ms = 18 s). En caso normal se conserva la hora de
+      // extracción para que la siguiente balota salga a los 4 s de ciclo.
+      const linePause = lineCards.length > 0 && !firstBingo;
+      const calledAt = linePause
+        ? new Date(now + (LINE_PAUSE_MS - gap)).toISOString()
+        : (onAir.calledAt ?? new Date(now - markDelay).toISOString());
       await client.query(
-        `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=NULL,updated_at=now() WHERE game_id=$1`,
-        [onAir.id, JSON.stringify(markedNumbers)],
+        `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=NULL,called_at=$3,line_bp=$4,line_bc=$5,bingo_bp=$6,bingo_bc=$7,bingo_detected_at=$8,finish_at=$9,updated_at=now() WHERE game_id=$1`,
+        [
+          onAir.id,
+          JSON.stringify(markedNumbers),
+          calledAt,
+          lineBp,
+          lineBc,
+          bingoBp,
+          bingoBc,
+          detectedAt,
+          finishAt,
+        ],
       );
       onAir.calledNumbers = markedNumbers;
       onAir.current = null;
+      onAir.calledAt = calledAt;
+      onAir.lineBp = lineBp;
+      onAir.lineBc = lineBc;
+      onAir.bingoBp = bingoBp;
+      onAir.bingoBc = bingoBc;
+      onAir.bingoDetectedAt = detectedAt;
+      onAir.finishAt = finishAt;
+      if (lineCards.length) {
+        await this.games.registerWinners(onAir.id, {
+          prizeType: 'line',
+          cards: lineCards.map((card) => card.cardNumber),
+          bp: ball,
+          bc: markedNumbers.length,
+          calledNumbers: markedNumbers,
+        });
+        await this.event(client, room.id, onAir.id, 'LINE', {
+          ball,
+          called: markedNumbers.length,
+          cards: lineCards.map((card) => card.cardNumber),
+        });
+      }
+      if (firstBingo) {
+        await this.games.registerWinners(onAir.id, {
+          prizeType: 'bingo',
+          cards: bingoCards.map((card) => card.cardNumber),
+          bp: ball,
+          bc: markedNumbers.length,
+          calledNumbers: markedNumbers,
+        });
+        const counts = await this.winnerCounts(onAir.id, client);
+        const pages = Math.max(
+          RESULT_MIN_PAGES,
+          Math.ceil(Math.max(counts.line, counts.bingo) / 2),
+        );
+        const archiveAt = new Date(
+          now + CELEBRATION_MS + pages * RESULT_PAGE_MS + POST_RESULT_MS,
+        ).toISOString();
+        await client.query(
+          `UPDATE bingo_draws SET archive_at=$2,updated_at=now() WHERE game_id=$1`,
+          [onAir.id, archiveAt],
+        );
+        await client.query(
+          `UPDATE bingo_games SET phase='BINGO' WHERE id=$1`,
+          [onAir.id],
+        );
+        onAir.archiveAt = archiveAt;
+        await this.event(client, room.id, onAir.id, 'BINGO', {
+          ball,
+          called: markedNumbers.length,
+          cards: bingoCards.map((card) => card.cardNumber),
+          pages,
+        });
+      }
       return;
     }
     if (onAir.calledAt && now - Date.parse(onAir.calledAt) < gap) return;
@@ -334,102 +432,14 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
     }
     const ball = pickBall(called);
     if (ball == null) return;
-    const nextCalled = [...called, ball];
-    const calledSet = new Set(nextCalled);
-    const cards = await this.soldCards(onAir.id);
-    const lineCards =
-      onAir.lineBp == null
-        ? cards.filter((card) => hasLine(card.grid, calledSet))
-        : [];
-    const firstBingo =
-      onAir.bingoDetectedAt == null &&
-      cards.some((card) => hasBingo(card.grid, calledSet));
-    const bingoCards = firstBingo
-      ? cards.filter((card) => hasBingo(card.grid, calledSet))
-      : [];
-    const lineBp = onAir.lineBp ?? (lineCards.length ? ball : null);
-    const lineBc = onAir.lineBc ?? (lineCards.length ? nextCalled.length : null);
-    const bingoBp = firstBingo ? ball : onAir.bingoBp;
-    const bingoBc = firstBingo ? nextCalled.length : onAir.bingoBc;
-    const detectedAt = firstBingo
-      ? new Date(now).toISOString()
-      : onAir.bingoDetectedAt;
-    const finishAt = firstBingo
-      ? new Date(now + CELEBRATION_MS).toISOString()
-      : onAir.finishAt;
-    const calledAt = new Date(
-      now + (lineCards.length && !firstBingo ? LINE_PAUSE_MS - gap : 0),
-    ).toISOString();
+    const calledAt = new Date(now).toISOString();
     await client.query(
-      `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=$3,called_at=$10,line_bp=$4,line_bc=$5,bingo_bp=$6,bingo_bc=$7,bingo_detected_at=$8,finish_at=$9,updated_at=now() WHERE game_id=$1`,
-      [
-        onAir.id,
-        JSON.stringify(called),
-        ball,
-        lineBp,
-        lineBc,
-        bingoBp,
-        bingoBc,
-        detectedAt,
-        finishAt,
-        calledAt,
-      ],
+      `UPDATE bingo_draws SET called_numbers=$2::jsonb,current=$3,called_at=$4,updated_at=now() WHERE game_id=$1`,
+      [onAir.id, JSON.stringify(called), ball, calledAt],
     );
     onAir.calledNumbers = called;
     onAir.current = ball;
     onAir.calledAt = calledAt;
-    onAir.lineBp = lineBp;
-    onAir.lineBc = lineBc;
-    onAir.bingoBp = bingoBp;
-    onAir.bingoBc = bingoBc;
-    onAir.bingoDetectedAt = detectedAt;
-    onAir.finishAt = finishAt;
-    if (lineCards.length) {
-      await this.games.registerWinners(onAir.id, {
-        prizeType: 'line',
-        cards: lineCards.map((card) => card.cardNumber),
-        bp: ball,
-        bc: nextCalled.length,
-        calledNumbers: nextCalled,
-      });
-      await this.event(client, room.id, onAir.id, 'LINE', {
-        ball,
-        called: nextCalled.length,
-        cards: lineCards.map((card) => card.cardNumber),
-      });
-    }
-    if (firstBingo) {
-      await this.games.registerWinners(onAir.id, {
-        prizeType: 'bingo',
-        cards: bingoCards.map((card) => card.cardNumber),
-        bp: ball,
-        bc: nextCalled.length,
-        calledNumbers: nextCalled,
-      });
-      const counts = await this.winnerCounts(onAir.id, client);
-      const pages = Math.max(
-        RESULT_MIN_PAGES,
-        Math.ceil(Math.max(counts.line, counts.bingo) / 2),
-      );
-      const archiveAt = new Date(
-        now + CELEBRATION_MS + pages * RESULT_PAGE_MS + POST_RESULT_MS,
-      ).toISOString();
-      await client.query(
-        `UPDATE bingo_draws SET archive_at=$2,updated_at=now() WHERE game_id=$1`,
-        [onAir.id, archiveAt],
-      );
-      await client.query(
-        `UPDATE bingo_games SET phase='BINGO' WHERE id=$1`,
-        [onAir.id],
-      );
-      onAir.archiveAt = archiveAt;
-      await this.event(client, room.id, onAir.id, 'BINGO', {
-        ball,
-        called: nextCalled.length,
-        cards: bingoCards.map((card) => card.cardNumber),
-        pages,
-      });
-    }
   }
 
   private async archive(

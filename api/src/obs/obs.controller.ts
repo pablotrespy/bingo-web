@@ -14,4 +14,9 @@ export class ObsController {
   room(@Param('roomId') roomId: string, @Query('token') token?: string) {
     return this.service.roomState(roomId, token ?? '');
   }
+
+  @Get('replay/:gameId')
+  replay(@Param('gameId') gameId: string, @Query('token') token?: string) {
+    return this.service.replayState(gameId, token ?? '');
+  }
 }

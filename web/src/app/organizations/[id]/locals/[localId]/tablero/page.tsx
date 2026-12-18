@@ -26,6 +26,8 @@ export default function TableroPage() {
   const params = useParams<{ id: string; localId: string }>();
   const [called, setCalled] = useState<number[]>([]);
   const [current, setCurrent] = useState<number | null>(null);
+  const currentRef = useRef<number | null>(null);
+  currentRef.current = current;
   const [game, setGame] = useState<{
     linePrize?: string | number;
     bingoPrize?: string | number;
@@ -47,6 +49,7 @@ export default function TableroPage() {
   const winnerExpiresRef = useRef<number | null>(null);
   winnerExpiresRef.current = winnerPopup?.expiresAt ?? null;
   const activeGameIdRef = useRef<string | null>(null);
+  const finishedGameIdRef = useRef<string | null>(null);
   const resultShownForRef = useRef<string | null>(null);
   const resultHideTimerRef = useRef<number | null>(null);
   const resultPageTimerRef = useRef<number | null>(null); // El tablero no selecciona jugada automáticamente: espera a que la mesa de control inicie el sorteo.
@@ -110,6 +113,7 @@ export default function TableroPage() {
               setResultGameId(null);
               resultShownForRef.current = null;
               setDrawFinished(false);
+              finishedGameIdRef.current = null;
             }
             activeGameIdRef.current = data.id;
             localStorage.setItem(`bingo-selected-game-${params.localId}`, data.id);
@@ -157,7 +161,17 @@ export default function TableroPage() {
         .then((response) => (response.ok ? response.json() : null))
         .then((data) => {
           if (!data) return;
-          if (Boolean(data.finished)) setCurrent(null);
+          if (Boolean(data.finished)) {
+            finishedGameIdRef.current = gameId;
+            setCurrent(null);
+            setCalled([]);
+            setDrawStarted(false);
+            setDrawFinished(true);
+            setGame(null);
+            localStorage.removeItem(`bingo-draw-${params.localId}`);
+            localStorage.removeItem(`bingo-marked-${params.localId}`);
+            localStorage.removeItem(`bingo-phase-${params.localId}`);
+          }
           if (Boolean(data.finished) && (data.bingoBp == null || data.bingoBc == null)) {
             setWinnerPopup(null);
             setCurrent(null);
@@ -195,23 +209,37 @@ export default function TableroPage() {
                 .filter((card): card is { cardNumber: number; grid: (number | null)[][] } => Boolean(card));
             const winnerCards = cardsFor(bingoNumbers);
             const lineCards = cardsFor(lineNumbers);
+            const calledNumbers = Array.isArray(data.calledNumbers) ? data.calledNumbers : [];
+            const lastCalledNumber = calledNumbers[calledNumbers.length - 1] ?? null;
+            const drawShowsLastCalled =
+              lastCalledNumber != null &&
+              data.current != null &&
+              Number(data.current) === Number(lastCalledNumber) &&
+              Number(currentRef.current) === Number(lastCalledNumber);
+            // El servidor publica el premio recién cuando la balota ganadora ya
+            // está en calledNumbers, así que el cartón aparece después de cantarla.
+            const lineBall = data.lineBp != null ? Number(data.lineBp) : null;
+            const lineMarked =
+              lineBall != null && calledNumbers.some((value: unknown) => Number(value) === lineBall);
             // El popup de línea lo resuelve el servidor: antes dependía de que la
             // mesa de control estuviera abierta y escribiera el localStorage, así
             // que con la mesa cerrada el tablero nunca lo mostraba.
             const lineShownGame = sessionStorage.getItem(`bingo-line-shown-${params.localId}`);
-            if (!Boolean(data.finished) && !winnerCards.length && lineCards.length && lineShownGame !== gameId) {
+            if (!Boolean(data.finished) && !winnerCards.length && lineCards.length && lineMarked && lineShownGame !== gameId) {
               sessionStorage.setItem(`bingo-line-shown-${params.localId}`, gameId);
-              setWinnerPopup({
-                type: "line",
-                gameId,
-                cards: lineCards,
-                called: lineNumbers[0]?.calledNumbers ?? data.calledNumbers ?? [],
-                expiresAt: Date.now() + 15000,
-              });
+              window.setTimeout(() => {
+                setWinnerPopup({
+                  type: "line",
+                  gameId,
+                  cards: lineCards,
+                  called: lineNumbers[0]?.calledNumbers ?? data.calledNumbers ?? [],
+                  expiresAt: Date.now() + 15000,
+                });
+              }, 700);
             }
             // El bingo se anuncia cuando termina la pausa de celebración
             // (la balota deja de estar "en curso"), igual que en OBS.
-            if (winnerCards.length && data.current !== null && !Boolean(data.finished)) return;
+            if (winnerCards.length && !Boolean(data.finished) && !drawShowsLastCalled) return;
             const closedGameId = sessionStorage.getItem(`bingo-popup-closed-bingo-${params.localId}`);
             if (winnerCards.length) {
               setDrawFinished(true);
@@ -342,7 +370,15 @@ export default function TableroPage() {
       if (popupSaved) {
         try {
           const popup = JSON.parse(popupSaved) as WinnerPopup;
-          if (popup.type === "bingo") {
+          const currentGameId =
+            localStorage.getItem(`bingo-selected-game-${params.localId}`) ??
+            localStorage.getItem(`bingo-draw-game-${params.localId}`);
+          if (popup.gameId && currentGameId && popup.gameId !== currentGameId) {
+            localStorage.removeItem(`bingo-winners-${params.localId}`);
+            setWinnerPopup(null);
+            setResultPopup(null);
+            setResultGameId(null);
+          } else if (popup.type === "bingo") {
             setWinnerPopup(null);
             localStorage.removeItem(`bingo-winners-${params.localId}`);
           } else {
@@ -367,6 +403,13 @@ export default function TableroPage() {
         localStorage.removeItem(`bingo-draw-${params.localId}`);
         localStorage.removeItem(`bingo-marked-${params.localId}`);
         localStorage.removeItem(`bingo-phase-${params.localId}`);
+        return;
+      }
+      if (finishedGameIdRef.current === id) {
+        setCurrent(null);
+        setCalled([]);
+        setDrawStarted(false);
+        setDrawFinished(true);
         return;
       }
       const token = localStorage.getItem("bingo_access_token");
@@ -412,6 +455,7 @@ export default function TableroPage() {
             setCalled(numbers);
             setCurrent(rawCurrent);
             setDrawStarted(Boolean(data.started) || numbers.length > 0);
+            setDrawFinished(false);
             // La línea sale del servidor; antes dependía de la mesa de control.
             setLineDone(
               (data.lineBp != null && data.lineBc != null) ||
@@ -458,10 +502,10 @@ export default function TableroPage() {
     return () => window.clearInterval(timer);
   }, [params.localId]);
   useEffect(() => {
-    if (drawStarted) return;
+    if (drawStarted || lineDone) return;
     const timer = window.setInterval(() => setPrizeIndex((previous) => (previous + 1) % 2), 5000);
     return () => window.clearInterval(timer);
-  }, [drawStarted]);
+  }, [drawStarted, lineDone]);
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(timer);
@@ -470,19 +514,29 @@ export default function TableroPage() {
     params.localId === "virtual"
       ? `/organizations/${params.id}`
       : `/organizations/${params.id}/locals/${params.localId}`;
-  const phase = drawFinished
-    ? "BINGO FINALIZADO"
-    : lineDone
+  const countdownRemaining = game?.bingoAt ? new Date(game.bingoAt).getTime() - nowMs : null;
+  const waitingForNextGame = !drawStarted && (!game || (countdownRemaining != null && countdownRemaining >= 0));
+  const phase = lineDone && game
       ? "Jugando a Bingo"
       : drawStarted
         ? "Jugando a Línea"
-        : null;
-  const countdownRemaining = game?.bingoAt ? new Date(game.bingoAt).getTime() - nowMs : null;
+        : waitingForNextGame
+          ? "ESPERANDO JUGADA"
+        : drawFinished
+          ? "BINGO FINALIZADO"
+        : !drawStarted && !drawFinished
+          ? "ESPERANDO JUGADA"
+          : null;
+  const nextGameCountdown = countdownRemaining == null
+    ? "—"
+    : countdownRemaining <= 0
+      ? "ahora"
+      : `${Math.floor(countdownRemaining / 3600000)}h ${Math.floor((countdownRemaining % 3600000) / 60000)}m ${Math.floor((countdownRemaining % 60000) / 1000)}s`;
   const startCountdown = !drawStarted && !drawFinished && countdownRemaining != null && countdownRemaining >= 0 && countdownRemaining <= 5000
     ? Math.max(1, Math.ceil(countdownRemaining / 1000))
     : null;
   return (
-    <main className="min-h-screen bg-slate-950 p-3 text-white sm:p-6 min-[1800px]:p-8">
+    <main className="min-h-screen bg-[radial-gradient(circle_at_12%_0%,rgba(0,217,255,0.10),transparent_28%),radial-gradient(circle_at_88%_4%,rgba(255,215,0,0.06),transparent_24%),linear-gradient(180deg,#061120_0%,#030b19_48%,#02060d_100%)] p-3 text-white sm:p-6 min-[1800px]:p-8">
       <div className="mx-auto max-w-[1500px] min-[1800px]:max-w-[1900px]">
         {winnerPopup && (
           <WinnerCardsPopup
@@ -510,7 +564,18 @@ export default function TableroPage() {
           current={current}
           roomName={game?.roomName}
           machineActive={Boolean(game)}
-          startCountdown={startCountdown}
+          startCountdown={null}
+          emptyOverlay={
+            game && !drawStarted && !drawFinished && countdownRemaining != null ? (
+              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/25 text-center">
+                <div className="flex aspect-[16/9] min-h-[300px] min-w-[480px] flex-col items-center justify-center rounded-2xl border-2 border-[#00D9FF] bg-[radial-gradient(circle_at_50%_0%,rgba(0,217,255,.2),transparent_52%),linear-gradient(180deg,rgba(8,20,37,.97),rgba(2,6,13,.97))] px-10 py-8 shadow-[0_0_30px_rgba(0,217,255,.4),0_0_70px_rgba(0,123,255,.2),inset_0_0_20px_rgba(0,217,255,.1)] sm:min-h-[360px] sm:min-w-[600px] min-[1800px]:min-h-[420px] min-[1800px]:min-w-[720px]">
+                  <p className="text-3xl font-black uppercase tracking-[0.35em] text-[#FFD700] [text-shadow:0_0_14px_rgba(255,215,0,.45)] min-[1800px]:text-4xl">Próxima jugada en</p>
+                  <p className="mt-1 text-8xl font-black tabular-nums text-[#E50920] [text-shadow:0_0_18px_rgba(229,9,32,.6)] sm:text-9xl">{nextGameCountdown}</p>
+                  {game.bingoAt && <p className="mt-2 text-2xl font-bold text-slate-100 min-[1800px]:text-3xl">{new Date(game.bingoAt).toLocaleString("es-CO", { timeZone: "America/Bogota", hour12: false })}</p>}
+                </div>
+              </div>
+            ) : null
+          }
         />
         <div className="mt-4 flex justify-center">
           <Link href={localHref} className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300">

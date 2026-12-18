@@ -72,6 +72,7 @@ type ObsState = {
   nextGame?: ObsNextGame | null;
   serverNow?: string | null;
   notice?: string;
+  replay?: boolean;
 };
 
 type Overlay = { kind: "line" | "winner" | "result"; gameId: string } | null;
@@ -255,7 +256,112 @@ function announcementClip(type: "line" | "bingo", cards: number[], token: string
   return `${API_URL}/obs/audio/announce?type=${type}&cards=${list}&token=${encodeURIComponent(token)}`;
 }
 
-export default function ObsView({ localId, roomId, token }: { localId: string; roomId: string; token: string }) {
+// La repetición usa los datos guardados (orden de balotas y balota de
+// línea/bingo). No hay marca de tiempo por balota, así que se regenera el
+// ritmo del motor: 4 s por balota, marcada a los 3,5 s, pausa de 19 s en
+// línea y popups de 15 s / resultado de 30 s mínimo.
+type ReplayEvent = {
+  at: number;
+  kind: "current" | "called" | "line" | "lineEnd" | "resume" | "bingo" | "result" | "done";
+  number?: number;
+};
+
+function buildReplayEvents(source: ObsState): ReplayEvent[] {
+  const draw = source.draw;
+  const numbers = (draw?.calledNumbers ?? [])
+    .map(Number)
+    .filter((number) => Number.isFinite(number) && number >= 1 && number <= 90);
+  const lineWinners = (source.winners ?? []).filter((item) => item.prizeType === "line");
+  const bingoWinners = (source.winners ?? []).filter((item) => item.prizeType === "bingo");
+  const lineAt = draw?.lineBp ?? null;
+  const bingoAt = draw?.bingoBp ?? null;
+  const events: ReplayEvent[] = [];
+  let at = 0;
+  let bingoScheduled = false;
+
+  for (let index = 0; index < numbers.length; index += 1) {
+    const position = index + 1;
+    events.push({ at, kind: "current", number: numbers[index] });
+    events.push({ at: at + 3500, kind: "called", number: numbers[index] });
+    at += 4000;
+    if (lineAt === position && lineWinners.length > 0) {
+      events.push({ at, kind: "line" });
+      events.push({ at: at + 15000, kind: "lineEnd" });
+      at += 19000;
+      events.push({ at, kind: "resume" });
+    }
+    if (bingoAt === position && bingoWinners.length > 0) {
+      bingoScheduled = true;
+      events.push({ at, kind: "bingo" });
+      events.push({ at: at + 15000, kind: "result" });
+      const pages = Math.max(2, Math.ceil(Math.max(lineWinners.length, bingoWinners.length) / 2));
+      at += 15000 + pages * 15000;
+      events.push({ at, kind: "done" });
+    }
+  }
+  if (!bingoScheduled && (lineWinners.length > 0 || bingoWinners.length > 0)) {
+    const pages = Math.max(2, Math.ceil(Math.max(lineWinners.length, bingoWinners.length) / 2));
+    events.push({ at, kind: "result" });
+    events.push({ at: at + pages * 15000, kind: "done" });
+  }
+  return events.sort((a, b) => a.at - b.at);
+}
+
+function replayStateAt(source: ObsState, events: ReplayEvent[], elapsed: number): ObsState {
+  const called: number[] = [];
+  let current: number | null = null;
+  let line = false;
+  let bingo = false;
+  let finished = false;
+  for (const event of events) {
+    if (event.at > elapsed) break;
+    if (event.kind === "current") current = event.number ?? null;
+    else if (event.kind === "called") {
+      called.push(event.number ?? 0);
+      current = null;
+    } else if (event.kind === "line") line = true;
+    else if (event.kind === "bingo") bingo = true;
+    else if (event.kind === "result" || event.kind === "done") finished = true;
+  }
+  const winners = [
+    ...(line ? (source.winners ?? []).filter((item) => item.prizeType === "line") : []),
+    ...(bingo ? (source.winners ?? []).filter((item) => item.prizeType === "bingo") : []),
+  ];
+  const draw = source.draw;
+  return {
+    ...source,
+    finished,
+    draw: draw
+      ? {
+          ...draw,
+          started: true,
+          finished,
+          current,
+          calledNumbers: called,
+          lineBp: line ? draw.lineBp : null,
+          lineBc: line ? draw.lineBc : null,
+          bingoBp: bingo ? draw.bingoBp : null,
+          bingoBc: bingo ? draw.bingoBc : null,
+        }
+      : draw,
+    winners,
+    nextGame: null,
+  };
+}
+
+function sameReplayState(previous: ObsState | null, next: ObsState) {
+  if (!previous) return false;
+  return (
+    previous.finished === next.finished &&
+    (previous.draw?.calledNumbers.length ?? 0) === (next.draw?.calledNumbers.length ?? 0) &&
+    (previous.draw?.current ?? null) === (next.draw?.current ?? null) &&
+    (previous.draw?.lineBp ?? null) === (next.draw?.lineBp ?? null) &&
+    (previous.draw?.bingoBp ?? null) === (next.draw?.bingoBp ?? null) &&
+    previous.winners.length === next.winners.length
+  );
+}
+
+export default function ObsView({ localId, roomId, token, replayGameId = "" }: { localId: string; roomId: string; token: string; replayGameId?: string }) {
   const [state, setState] = useState<ObsState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
@@ -263,6 +369,8 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
   const [prizeIndex, setPrizeIndex] = useState(0);
   const [nowMs, setNowMs] = useState(0);
   const [clockSkewMs, setClockSkewMs] = useState(0);
+  const [replayIndex, setReplayIndex] = useState(-1);
+  const [replayStarted, setReplayStarted] = useState(false);
 
   const stageRef = useRef<Stage | null>(null);
   const lastDrawRef = useRef<{
@@ -270,6 +378,9 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
     finished: boolean;
     called: number;
   } | null>(null);
+  const replaySourceRef = useRef<ObsState | null>(null);
+  const replayTimerRef = useRef<number | null>(null);
+  const isReplay = Boolean(replayGameId);
   const latestStateRef = useRef<ObsState | null>(null);
   latestStateRef.current = state;
 
@@ -488,7 +599,7 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       // Jugada nueva (o primera carga de OBS): no repetir lo que ya estaba.
       tracker.gameId = sectionGameId;
       tracker.count = called.length;
-      tracker.line = lineDone;
+      tracker.line = lineSolved;
       tracker.bingo = bingoSolved;
       tracker.finished = finished;
       return;
@@ -509,14 +620,14 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       // Se reanudó o se volvió a cargar la misma jugada: tomar como base.
       tracker.finished = false;
       tracker.count = called.length;
-      tracker.line = lineDone;
+      tracker.line = lineSolved;
       tracker.bingo = bingoSolved;
       return;
     }
     if (called.length < tracker.count) {
       // Se reinició el bolillero: no anunciar lo que ya no está.
       tracker.count = called.length;
-      tracker.line = lineDone;
+      tracker.line = lineSolved;
       tracker.bingo = bingoSolved;
       return;
     }
@@ -528,10 +639,12 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       tracker.count = called.length;
       audio.play(freshNumbers.map(numberClip));
     }
-    if (lineDone && !tracker.line) {
+    if (lineSolved && !tracker.line) {
       tracker.line = true;
       // "Seguimos para bingo" ya no se encola aquí: se reproduce al terminar
       // el popup de línea para que coincida con la reanudación del sorteo.
+      // El audio de línea va con winners, igual que el cartón, para que no
+      // pueda adelantarse al número recién cantado.
       audio.play([LINE_CLIP]);
     }
     if (bingoSolved && !tracker.bingo) {
@@ -539,7 +652,7 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
       audio.play([BINGO_CLIP]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sectionGameId, finished, called.length, lineDone, bingoSolved, winners.length]);
+  }, [sectionGameId, finished, called.length, lineSolved, bingoSolved, winners.length]);
 
   useEffect(() => {
     if (overlay?.kind !== "winner") return;
@@ -695,10 +808,16 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
         ? "Jugando a Bingo"
         : drawStarted
           ? "Jugando a Línea"
+        : state
+          ? "ESPERANDO JUGADA"
           : null;
 
+  const countdownTarget = !drawStarted ? (boardGame ?? (nextGame ? { bingoAt: nextGame.bingoAt ?? null, name: nextGame.name ?? null } : null)) : null;
+  const countdownTargetRemaining = countdownTarget?.bingoAt && serverNowMs > 0 ? Date.parse(countdownTarget.bingoAt) - serverNowMs : null;
+  const countdownTargetText = formatCountdown(countdownTargetRemaining);
+
   return (
-    <main className="min-h-screen bg-slate-950 p-3 text-white sm:p-6 min-[1800px]:p-8">
+    <main className="min-h-screen bg-[radial-gradient(circle_at_12%_0%,rgba(0,217,255,0.10),transparent_28%),radial-gradient(circle_at_88%_4%,rgba(255,215,0,0.06),transparent_24%),linear-gradient(180deg,#061120_0%,#030b19_48%,#02060d_100%)] p-3 text-white sm:p-6 min-[1800px]:p-8">
       <div className="mx-auto max-w-[1500px] min-[1800px]:max-w-[1900px]">
         {overlay?.kind === "line" && <WinnerCardsPopup type="line" cards={linePreviewCards} page={overlayPage} />}
         {overlay?.kind === "winner" && <WinnerCardsPopup type="bingo" cards={previewCards} page={overlayPage} />}
@@ -731,18 +850,18 @@ export default function ObsView({ localId, roomId, token }: { localId: string; r
           current={current}
           roomName={boardGame?.roomName}
           machineActive={Boolean(boardGame)}
-          startCountdown={startCountdown}
+          startCountdown={null}
           emptyOverlay={
-            state && !boardGame ? (
-              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/70 text-center">
-                <p className="text-2xl font-black uppercase tracking-[0.35em] text-cyan-300">Próxima jugada en</p>
-                <p className="text-7xl font-black tabular-nums text-amber-400 sm:text-8xl">{nextGameCountdown}</p>
-                {nextGame?.bingoAt && (
-                  <p className="max-w-2xl text-xl font-bold text-slate-200">
-                    {formatDate(nextGame.bingoAt)} - {formatTime(nextGame.bingoAt)}
-                    {nextGame.name ? ` · ${nextGame.name}` : ""}
+            state && !drawStarted && countdownTarget?.bingoAt ? (
+              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/25 text-center">
+                <div className="flex aspect-[16/9] min-h-[300px] min-w-[480px] flex-col items-center justify-center rounded-2xl border-2 border-[#00D9FF] bg-[radial-gradient(circle_at_50%_0%,rgba(0,217,255,.2),transparent_52%),linear-gradient(180deg,rgba(8,20,37,.97),rgba(2,6,13,.97))] px-10 py-8 shadow-[0_0_30px_rgba(0,217,255,.4),0_0_70px_rgba(0,123,255,.2),inset_0_0_20px_rgba(0,217,255,.1)] sm:min-h-[360px] sm:min-w-[600px] min-[1800px]:min-h-[420px] min-[1800px]:min-w-[720px]">
+                  <p className="text-3xl font-black uppercase tracking-[0.35em] text-[#FFD700] [text-shadow:0_0_14px_rgba(255,215,0,.45)] min-[1800px]:text-4xl">Próxima jugada en</p>
+                  <p className="mt-1 text-8xl font-black tabular-nums text-[#E50920] [text-shadow:0_0_18px_rgba(229,9,32,.6)] sm:text-9xl">{countdownTargetText}</p>
+                  <p className="mt-2 max-w-2xl text-2xl font-bold text-slate-100 min-[1800px]:text-3xl">
+                    {formatDate(countdownTarget.bingoAt)} - {formatTime(countdownTarget.bingoAt)}
+                    {countdownTarget.name ? ` · ${countdownTarget.name}` : ""}
                   </p>
-                )}
+                </div>
               </div>
             ) : null
           }

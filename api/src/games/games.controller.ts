@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { configuredObsToken } from '../obs/obs-token';
 import { CardsService } from './cards.service';
 import { GamesService } from './games.service';
 
@@ -18,6 +19,7 @@ export class GamesController {
   @Post() create(@Body() body: Record<string, unknown>) { return this.service.create(body); }
   @Post(':id/generate-cards') generateCards(@Param('id') id: string) { return this.cardsService.generate(id); }
   @Get(':id') get(@Param('id') id: string) { return this.service.get(id); }
+  @Get(':id/replay-url') replayUrl(@Param('id') id: string) { return { url: `/obs?replay=${encodeURIComponent(id)}&token=${encodeURIComponent(configuredObsToken())}` }; }
   @Get(':id/inventory') inventory(@Param('id') id: string) { return this.service.inventory(id); }
   @Get(':id/sales') sales(@Param('id') id: string) { return this.service.listSales(id); }
   @Get(':id/cards') cards(@Param('id') id: string) { return this.service.listCards(id); }

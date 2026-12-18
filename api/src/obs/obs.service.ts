@@ -108,6 +108,22 @@ export class ObsService {
     };
   }
 
+  async replayState(gameId: string, token: string) {
+    this.assertToken(token);
+    const serverNow = new Date().toISOString();
+    if (!gameId || !UUID_PATTERN.test(gameId)) {
+      return { finished: false, game: null, draw: null, winners: [], winnerCards: [], nextGame: null, serverNow, notice: 'La repetición requiere una jugada válida.' };
+    }
+    const row = await this.games.replayDraw(gameId);
+    if (!row) {
+      return { finished: false, game: null, draw: null, winners: [], winnerCards: [], nextGame: null, serverNow, notice: 'Jugada no encontrada.' };
+    }
+    if (Number(row.cardsSold ?? 0) <= 0) {
+      return { finished: false, game: null, draw: null, winners: [], winnerCards: [], nextGame: null, serverNow, notice: 'Solo se puede repetir una jugada con ventas.' };
+    }
+    return { ...(await this.compose(row as DrawRow, Boolean(row.finished))), nextGame: null, serverNow, replay: true };
+  }
+
   private emptyState(nextGame: unknown, serverNow: string) {
     return {
       finished: false,

@@ -403,16 +403,44 @@ export function BingoBoardStage({
   return (
     <section
       ref={sectionRef}
-      className="relative overflow-hidden rounded-2xl border-2 border-[#00D9FF]/60 bg-[#030B19] p-4 pt-40 pr-24 shadow-none sm:p-6 sm:pt-44 sm:pr-[168px]"
+      className="relative overflow-hidden rounded-2xl border-2 border-[#00D9FF] bg-[#030B19] p-4 pt-40 pr-24 shadow-[0_0_42px_rgba(0,217,255,.42),inset_0_0_40px_rgba(0,123,255,.14)] sm:p-6 sm:pt-44 sm:pr-[168px]"
+      style={{
+        backgroundImage:
+          "radial-gradient(circle at 7% 18%, rgba(0,217,255,.08), transparent 24%), radial-gradient(circle at 73% 0%, rgba(0,123,255,.38), transparent 30%), radial-gradient(circle at 94% 76%, rgba(255,215,0,.22), transparent 25%), linear-gradient(135deg, transparent 0%, transparent 31%, rgba(0,217,255,.35) 31.2%, rgba(0,217,255,.35) 31.5%, transparent 31.8%, transparent 67%, rgba(255,215,0,.28) 67.2%, rgba(255,215,0,.28) 67.5%, transparent 67.8%), linear-gradient(180deg, #081425 0%, #030B19 52%, #02060D 100%)",
+      }}
     >
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden opacity-100">
+        <svg aria-hidden="true" className="absolute inset-0 h-full w-full" viewBox="0 0 1200 760" preserveAspectRatio="none" fill="none">
+          <defs>
+            <filter id="boardBeamGlow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="10" /></filter>
+            <filter id="boardBeamSoft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3" /></filter>
+          </defs>
+          <path d="M-120 170 C120 300 185 280 320 125 C420 10 500 10 690 90" stroke="#007BFF" strokeOpacity=".5" strokeWidth="34" filter="url(#boardBeamGlow)" />
+          <path d="M-120 170 C120 300 185 280 320 125 C420 10 500 10 690 90" stroke="#00D9FF" strokeOpacity=".9" strokeWidth="6" filter="url(#boardBeamSoft)" />
+          <path d="M-120 170 C120 300 185 280 320 125 C420 10 500 10 690 90" stroke="#D9FBFF" strokeOpacity=".95" strokeWidth="2" />
+          <path d="M-100 500 C90 420 180 455 290 590 C390 710 510 720 690 600" stroke="#007BFF" strokeOpacity=".42" strokeWidth="28" filter="url(#boardBeamGlow)" />
+          <path d="M-100 500 C90 420 180 455 290 590 C390 710 510 720 690 600" stroke="#00D9FF" strokeOpacity=".85" strokeWidth="5" filter="url(#boardBeamSoft)" />
+          <path d="M-100 500 C90 420 180 455 290 590 C390 710 510 720 690 600" stroke="#B9F7FF" strokeOpacity=".9" strokeWidth="2" />
+          <path d="M760 120 C900 80 980 150 1080 260 C1150 335 1210 350 1330 300" stroke="#007BFF" strokeOpacity=".62" strokeWidth="18" filter="url(#boardBeamGlow)" />
+          <path d="M760 120 C900 80 980 150 1080 260 C1150 335 1210 350 1330 300" stroke="#00D9FF" strokeOpacity=".78" strokeWidth="3" filter="url(#boardBeamSoft)" />
+          <path d="M760 120 C900 80 980 150 1080 260 C1150 335 1210 350 1330 300" stroke="#D9FBFF" strokeOpacity=".8" strokeWidth="1.2" />
+          <path d="M720 560 C850 500 940 520 1030 600 C1110 670 1200 650 1320 560" stroke="#FFD700" strokeOpacity=".5" strokeWidth="12" filter="url(#boardBeamGlow)" />
+          <path d="M720 560 C850 500 940 520 1030 600 C1110 670 1200 650 1320 560" stroke="#FFD84D" strokeOpacity=".72" strokeWidth="2" filter="url(#boardBeamSoft)" />
+          <path d="M780 210 C900 190 970 220 1060 300 C1140 370 1210 390 1320 360" stroke="#168BFF" strokeOpacity=".55" strokeWidth="1.5" />
+        </svg>
+        <span className="absolute left-[8%] top-[16%] h-32 w-32 rounded-full bg-cyan-400/10 blur-3xl" />
+        <span className="absolute left-[42%] top-[2%] h-44 w-44 rounded-full bg-blue-500/10 blur-3xl" />
+        <span className="absolute right-[18%] bottom-[8%] h-40 w-40 rounded-full bg-amber-300/10 blur-3xl" />
+        <span className="absolute right-[4%] top-[36%] h-36 w-36 rounded-full bg-fuchsia-500/5 blur-3xl" />
+      </div>
       <div className="pointer-events-none absolute right-16 top-4 z-30 text-right">
         {bingoAt && (
-          <p className="text-2xl font-black text-cyan-300">
+          <p className="text-3xl font-black text-cyan-300 min-[1800px]:text-4xl">
             {formatDate(bingoAt)} - {formatTime(bingoAt)}
           </p>
         )}
         {phase && (
-          <p className="mt-1 rounded-lg bg-[#0b1f3a] px-3 py-1 text-xl font-black uppercase tracking-widest text-amber-400">
+            <p className="mt-1 inline-block rounded-xl border-2 border-[#00D9FF] bg-[linear-gradient(180deg,#0b2744_0%,#020817_100%)] px-6 py-2.5 text-2xl font-black uppercase tracking-widest text-[#FFD700] shadow-[0_0_22px_rgba(0,217,255,.42),inset_0_0_14px_rgba(0,217,255,.18)] min-[1800px]:px-8 min-[1800px]:py-3 min-[1800px]:text-3xl">
             {phase}
           </p>
         )}
@@ -436,11 +464,13 @@ export function BingoBoardStage({
         {tubeBalls.map((number, index) => (
           <span
             key={`${number}-${lastBallIndex - index}`}
-            className={`flex aspect-square shrink-0 items-center justify-center rounded-full ${
+            className={`flex aspect-square shrink-0 items-center justify-center rounded-full font-black ${
               index === 0
-                ? "bg-gradient-to-br from-red-400 via-red-600 to-red-700 ring-red-200/80"
-                : "bg-gradient-to-br from-orange-400 via-orange-500 to-orange-600 ring-orange-200/80"
-            } font-black text-white shadow-lg ring-1 ${index === 0 ? "bingo-ball-enter" : ""}`}
+                ? "border-red-200 bg-[radial-gradient(circle_at_30%_25%,#ff7b87,#e50920_58%,#8f0010)] text-white shadow-[inset_-8px_-8px_14px_rgba(80,0,0,.28),inset_5px_5px_10px_rgba(255,255,255,.35),0_0_18px_rgba(229,9,32,.45)] ring-1 ring-red-300"
+                : `border border-white/90 bg-[radial-gradient(circle_at_30%_25%,#ffffff,#f8fafc_55%,#cbd5e1)] shadow-[inset_-8px_-8px_14px_rgba(15,23,42,.12),inset_5px_5px_10px_rgba(255,255,255,.8),0_0_12px_rgba(255,255,255,.12)] ring-1 ring-slate-300/80 ${
+                    number <= 20 ? "text-blue-700" : number <= 40 ? "text-red-600" : number <= 60 ? "text-emerald-700" : "text-rose-800"
+                  }`
+            } ${index === 0 ? "bingo-ball-enter" : ""}`}
             style={{ width: 80, height: 80, fontSize: 46 }}
           >
             {number}
@@ -450,7 +480,7 @@ export function BingoBoardStage({
 
       <div className="pointer-events-none absolute inset-x-6 top-8 z-20 flex h-24 items-center">
         <div className="absolute left-[37%] flex -translate-x-1/2 items-center gap-4">
-          <div className="flex min-h-[112px] min-w-[300px] max-w-[32vw] items-center justify-center rounded-2xl border-2 border-[#FFD700] bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 px-8 py-5 text-center shadow-[0_10px_60px_rgba(250,204,21,0.25)]">
+          <div className="relative flex min-h-[112px] min-w-[300px] max-w-[32vw] items-center justify-center overflow-hidden rounded-2xl border-2 border-[#FFD700] bg-[radial-gradient(circle_at_50%_0%,rgba(255,215,0,.24),transparent_48%),linear-gradient(180deg,#101522_0%,#02060D_100%)] px-8 py-5 text-center shadow-[0_0_30px_rgba(255,215,0,.42),0_10px_60px_rgba(250,204,21,.28),inset_0_0_20px_rgba(255,215,0,.12)]">
             {showBingoPrize ? (
               <div>
                 <p className="text-base font-black uppercase tracking-[0.4em] text-yellow-300">PREMIO BINGO</p>
@@ -468,7 +498,7 @@ export function BingoBoardStage({
             )}
           </div>
           <div className="absolute left-[calc(50%+250px)] flex items-center gap-2 sm:left-[calc(50%+280px)]">
-            <div className="flex min-h-[120px] min-w-[190px] flex-col justify-center rounded-xl border border-slate-700 bg-slate-950 px-8 py-6 text-center">
+            <div className="flex min-h-[120px] min-w-[190px] flex-col justify-center rounded-xl border-2 border-[#00D9FF] bg-[linear-gradient(180deg,#081425_0%,#02060D_100%)] px-8 py-6 text-center shadow-[0_0_26px_rgba(0,217,255,.38),inset_0_0_18px_rgba(0,217,255,.14)]">
               <p className="text-lg font-black text-yellow-300">B. Cantada</p>
               <p className="mt-1 text-6xl font-black text-red-500">{called.length}</p>
             </div>
@@ -477,15 +507,15 @@ export function BingoBoardStage({
       </div>
 
       <div className="grid gap-3 lg:grid-cols-[260px_1fr] min-[1800px]:grid-cols-[340px_1fr]">
-        <aside className={`order-first flex translate-x-0 flex-col items-center gap-3 lg:items-center ${showRoomName ? "pt-12" : "pt-12"}`}>
+        <aside className={`relative z-10 order-first flex translate-x-0 flex-col items-center gap-3 lg:items-center ${showRoomName ? "pt-12" : "pt-12"}`}>
           <NeumaticBallMachine active={machineActive} current={current} resetKey={bingoAt ?? null} />
           {showRoomName ? (
-            <div className="mt-1 w-[240px] max-w-[240px] rounded-xl border border-slate-500 bg-[#0b1f3a] px-0 py-1 text-center font-sans text-3xl font-black leading-tight tracking-tight whitespace-nowrap text-amber-400">
+            <div className="mt-1 w-[260px] max-w-[260px] rounded-xl border border-slate-500 bg-[#0b1f3a] px-2 py-2 text-center font-sans text-5xl font-black leading-tight tracking-tight whitespace-nowrap text-amber-400">
               {roomName ?? ""}
             </div>
           ) : null}
         </aside>
-        <div className="grid grid-cols-10 gap-0 overflow-hidden rounded-xl border-2 border-[#00D9FF] bg-[#030609]">
+        <div className="relative z-10 grid grid-cols-10 gap-0 overflow-hidden rounded-xl border-2 border-[#00D9FF] bg-[#030609]">
           {Array.from({ length: 90 }, (_, index) => index + 1).map((number) => (
             <div
               key={number}

@@ -442,6 +442,15 @@ export class GamesService {
     );
     return result.rows.filter((row) => row.grid != null);
   }
+  async replayDraw(gameId: string) {
+    await this.prepare();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(gameId)) return null;
+    const result = await this.pool.query(
+      `SELECT g.id,g.room_id AS "roomId",g.public_code AS "publicCode",g.name,g.bingo_type AS "bingoType",g.card_value AS "cardValue",g.total_prize AS "totalPrize",g.line_prize AS "linePrize",g.bingo_prize AS "bingoPrize",g.line_percent AS "linePercent",g.bingo_percent AS "bingoPercent",g.bingo_at AS "bingoAt",g.sale_open_at AS "saleOpenAt",g.sale_close_at AS "saleCloseAt",g.cards_sold AS "cardsSold",g.loaded_at AS "loadedAt",g.archived_at AS "archivedAt",g.driver,g.phase,r.name AS "roomName",d.started,d.finished,d.current,d.called_numbers AS "calledNumbers",d.line_bp AS "lineBp",d.line_bc AS "lineBc",d.bingo_bp AS "bingoBp",d.bingo_bc AS "bingoBc",d.cut,d.cut_reason AS "cutReason",d.bingo_detected_at AS "bingoDetectedAt",d.finish_at AS "finishAt",d.archive_at AS "archiveAt",d.updated_at AS "updatedAt" FROM bingo_games g JOIN rooms r ON r.id=g.room_id LEFT JOIN bingo_draws d ON d.game_id=g.id WHERE g.id=$1`,
+      [gameId],
+    );
+    return result.rows[0] ?? null;
+  }
   async activeLocalDraw(localId: string) {
     await this.prepare();
     const isVirtual = localId === 'virtual';

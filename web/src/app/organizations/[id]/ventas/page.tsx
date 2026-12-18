@@ -80,12 +80,7 @@ export default function OrganizationSalesPage() {
     if (!pointsResponse.ok) return;
     const items: SalesPoint[] = await pointsResponse.json();
     setPoints(items);
-    const entries = await Promise.all(items.map(async (point) => {
-      const response = await fetch(`http://localhost:3000/sales-points/${point.id}/rooms`, { headers: authHeaders() });
-      const pointRooms: Room[] = response.ok ? await response.json() : [];
-      return [point.id, pointRooms.map((room) => room.id)] as const;
-    }));
-    setAssignedRooms(Object.fromEntries(entries));
+    setAssignedRooms({});
   };
 
   useEffect(() => { load(); }, [params.id]);
@@ -106,10 +101,22 @@ export default function OrganizationSalesPage() {
     setMessage("Punto de venta creado correctamente");
   };
 
-  const openAssign = (point: SalesPoint) => {
+  const openAssign = async (point: SalesPoint) => {
     setAssigningPoint(point);
-    setSelectedRooms(assignedRooms[point.id] ?? []);
     setAssignMessage("");
+    setSelectedRooms([]);
+    if (rooms.length === 0) {
+      const roomsResponse = await fetch(`http://localhost:3000/rooms/organization/${params.id}`, { headers: authHeaders() });
+      if (roomsResponse.ok) setRooms(await roomsResponse.json());
+    }
+    try {
+      const response = await fetch(`http://localhost:3000/sales-points/${point.id}/rooms`, { headers: authHeaders() });
+      const pointRooms: Room[] = response.ok ? await response.json() : [];
+      setSelectedRooms(pointRooms.map((r) => r.id));
+      setAssignedRooms((prev) => ({ ...prev, [point.id]: pointRooms.map((r) => r.id) }));
+    } catch {
+      setSelectedRooms(assignedRooms[point.id] ?? []);
+    }
   };
 
   const toggleRoom = (roomId: string) => {
@@ -179,6 +186,13 @@ export default function OrganizationSalesPage() {
     applyPoint(data);
     setMessage("Punto de venta actualizado correctamente");
   };
+
+  useEffect(() => {
+    if (!assigningPoint) return;
+    const ids = assignedRooms[assigningPoint.id];
+    if (!ids) return;
+    setSelectedRooms(ids);
+  }, [assigningPoint, assignedRooms]);
 
   const toggleStatus = async () => {
     if (!editingPoint) return;

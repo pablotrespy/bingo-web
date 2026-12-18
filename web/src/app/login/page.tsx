@@ -43,10 +43,11 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 py-12 text-white">
-      <section className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
+    <main className="bingo-shell flex min-h-screen items-center justify-center px-5 py-10 text-white sm:px-6 sm:py-12">
+      <section className="bingo-panel w-full max-w-md rounded-3xl p-7 sm:p-9">
         <div className="mb-8">
-          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-cyan-400">BINGO-WEB</p>
+          <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-300 font-black text-slate-950 shadow-[0_0_28px_rgba(88,214,232,.28)]">B</div>
+          <p className="text-sm font-semibold uppercase tracking-[0.25em] text-cyan-300">BINGO-WEB</p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight">Acceso a la plataforma</h1>
           <p className="mt-2 text-sm leading-6 text-slate-400">Ingresa con tu cuenta autorizada de administración.</p>
         </div>
@@ -55,8 +56,10 @@ export default function LoginPage() {
           <label className="block">
             <span className="mb-2 block text-sm font-medium text-slate-300">Correo electrónico</span>
             <input
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm outline-none transition placeholder:text-slate-600 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20"
+              className="w-full rounded-xl border border-white/15 bg-slate-950/70 px-4 py-3 text-sm outline-none transition placeholder:text-slate-600 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/20"
               type="email"
+              name="email"
+              autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               required
@@ -67,8 +70,10 @@ export default function LoginPage() {
             <span className="mb-2 block text-sm font-medium text-slate-300">Contraseña</span>
             <span className="relative block">
               <input
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 pr-12 text-sm outline-none transition placeholder:text-slate-600 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20"
+                className="w-full rounded-xl border border-white/15 bg-slate-950/70 px-4 py-3 pr-12 text-sm outline-none transition placeholder:text-slate-600 focus:border-cyan-300 focus:ring-2 focus:ring-cyan-300/20"
                 type={showPassword ? "text" : "password"}
+                name="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 required
@@ -101,7 +106,7 @@ export default function LoginPage() {
           </button>
         </form>
 
-        {message && <p className="mt-5 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">{message}</p>}
+        {message && <p role="status" aria-live="polite" className="mt-5 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">{message}</p>}
         <p className="mt-8 text-center text-xs text-slate-500">Acceso protegido y auditado</p>
       </section>
     </main>
