@@ -13,10 +13,9 @@ export default function OrganizationsPage() {
   const [page, setPage] = useState(1);
   const { ref: listRef, pageSize } = useAutoPageSize<HTMLDivElement>({ total: organizations.length, rowSelector: "[role=link]" });
   function authHeaders(contentType?: string): HeadersInit {
-    const token = localStorage.getItem("bingo_access_token");
     return {
       ...(contentType ? { "Content-Type": contentType } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      credentials: "include",
     };
   }
   async function changeStatus(id: string, status: string) {

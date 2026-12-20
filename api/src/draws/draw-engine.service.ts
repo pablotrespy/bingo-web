@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnApplicationShutdown,
@@ -6,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Pool, PoolClient } from 'pg';
+import { PG_POOL } from '../db/db.module';
 import { GamesService } from '../games/games.service';
 import { RoomsService } from '../rooms/rooms.service';
 import {
@@ -80,9 +82,6 @@ const messageOf = (error: unknown) =>
 @Injectable()
 export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DrawEngineService.name);
-  private readonly pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-  });
   private readonly cardCache = new Map<
     string,
     { cards: SoldCard[]; loadedAt: number }
@@ -91,6 +90,7 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
   private running = false;
 
   constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
     private readonly games: GamesService,
     private readonly rooms: RoomsService,
   ) {}
@@ -118,7 +118,7 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
   onApplicationShutdown() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    void this.pool.end();
+    // El pool es compartido (DbModule); no se cierra aquí.
   }
 
   private async tick() {
@@ -157,6 +157,9 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
   }
 
   private async reconcileRoom(room: RoomConfig, client: PoolClient) {
+    // Fuera de la ventana de forzado (+10 min) una jugada con ventas que no
+    // llegó a iniciar se cierra sola, con motivo, sin depender de la UI.
+    await this.expireUnstarted(room, client);
     const onAir = await this.onAir(room.id, client);
     if (!onAir) {
       // Las salas manuales solo se gestionan mientras tengan una jugada al aire;
@@ -497,6 +500,22 @@ export class DrawEngineService implements OnModuleInit, OnApplicationShutdown {
       nextBingoAt: next.bingoAt,
     });
     this.cardCache.delete(onAir.id);
+  }
+
+  private async expireUnstarted(room: RoomConfig, client: PoolClient) {
+    const result = await client.query<{ id: string }>(
+      `UPDATE bingo_games g SET canceled=true,phase='EXPIRADA',cancel_reason='NO_INICIO',archived_at=COALESCE(g.archived_at,now()),loaded_at=NULL WHERE g.room_id=$1 AND g.canceled=false AND g.archived_at IS NULL AND g.started_at IS NULL AND g.cards_sold > 0 AND COALESCE((SELECT d.started FROM bingo_draws d WHERE d.game_id=g.id),false)=false AND COALESCE(jsonb_array_length((SELECT d.called_numbers FROM bingo_draws d WHERE d.game_id=g.id)),0)=0 AND g.bingo_at + interval '10 minutes' < now() RETURNING g.id`,
+      [room.id],
+    );
+    for (const row of result.rows) {
+      await client.query(
+        `UPDATE bingo_draws SET finished=true,cut=true,cut_reason='NO_INICIO',archive_at=COALESCE(archive_at,now()),updated_at=now() WHERE game_id=$1`,
+        [row.id],
+      );
+      await this.event(client, room.id, row.id, 'EXPIRED', {
+        reason: 'NO_INICIO',
+      });
+    }
   }
 
   private async cancelNoSales(room: RoomConfig, client: PoolClient) {

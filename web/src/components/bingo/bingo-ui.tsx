@@ -155,7 +155,7 @@ function ResultCardGrid({
                   return (
                     <span
                       key={`${rowIndex}-${col}`}
-                      className={`flex aspect-square items-center justify-center border border-black font-black ${
+                      className={`flex ${cardCount === 1 ? "aspect-square" : "h-16 md:h-20"} items-center justify-center border border-black font-black ${
                         n === null || n === undefined
                           ? "bg-white text-blue-700"
                           : isLastCalled
@@ -208,7 +208,7 @@ function WinnerCard({ type, card, cardCount }: { type: "line" | "bingo"; card: B
               return (
                 <span
                   key={`${rowIndex}-${col}`}
-                  className={`flex aspect-square items-center justify-center rounded-none border border-black font-black ${
+                  className={`flex ${cardCount === 1 ? "aspect-square" : "h-16 md:h-20"} items-center justify-center rounded-none border border-black font-black ${
                     n === null || n === undefined
                       ? "bg-white text-blue-700"
                       : isLastCalled
@@ -355,6 +355,7 @@ export function ResultPopup({
 export function BingoBoardStage({
   bingoAt,
   phase,
+  phaseNote,
   linePrize,
   bingoPrize,
   showBingoPrize,
@@ -368,6 +369,7 @@ export function BingoBoardStage({
 }: {
   bingoAt?: string | null;
   phase?: string | null;
+  phaseNote?: string | null;
   linePrize?: string | number | null;
   bingoPrize?: string | number | null;
   showBingoPrize: boolean;
@@ -443,9 +445,16 @@ export function BingoBoardStage({
           </p>
         )}
         {phase && (
-            <p className="mt-1 inline-block rounded-xl border-2 border-[#00D9FF] bg-[linear-gradient(180deg,#0b2744_0%,#020817_100%)] px-6 py-2.5 text-2xl font-black uppercase tracking-widest text-[#FFD700] shadow-[0_0_22px_rgba(0,217,255,.42),inset_0_0_14px_rgba(0,217,255,.18)] min-[1800px]:px-8 min-[1800px]:py-3 min-[1800px]:text-3xl">
-            {phase}
-          </p>
+          <div className="mt-1 flex flex-col items-end">
+            <p className="inline-block rounded-xl border-2 border-[#00D9FF] bg-[linear-gradient(180deg,#0b2744_0%,#020817_100%)] px-6 py-2.5 text-2xl font-black uppercase tracking-widest text-[#FFD700] shadow-[0_0_22px_rgba(0,217,255,.42),inset_0_0_14px_rgba(0,217,255,.18)] min-[1800px]:px-8 min-[1800px]:py-3 min-[1800px]:text-3xl">
+              {phase}
+            </p>
+            {phaseNote && (
+              <p className="mt-2 text-right text-sm font-black tracking-[0.35em] text-amber-300 [text-shadow:0_0_14px_rgba(251,191,36,.35)] min-[1800px]:text-base">
+                {phaseNote}
+              </p>
+            )}
+          </div>
         )}
       </div>
 

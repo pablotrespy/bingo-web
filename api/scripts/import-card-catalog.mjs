@@ -37,7 +37,7 @@ for (const card of cards.values()) {
   if (values.length !== 15 || new Set(values).size !== 15) throw new Error(`Cartón inválido: ${card.cardNumber}`);
 }
 
-const client = new Client({ connectionString: process.env.DATABASE_URL ?? 'postgresql://bingo_app:bingo_dev_password@localhost:5432/bingo_web' });
+const client = new Client({ connectionString: process.env.DATABASE_URL });
 await client.connect();
 try {
   await client.query('BEGIN');

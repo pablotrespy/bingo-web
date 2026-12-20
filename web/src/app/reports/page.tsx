@@ -35,7 +35,7 @@ export default function ReportsPage() {
       setBackLabel("← Volver a organizaciones");
       return;
     }
-    fetch(`${API}/organizations/mine`, { headers: { Authorization: `Bearer ${localStorage.getItem("bingo_access_token") ?? ""}` } })
+    fetch(`${API}/organizations/mine`, { credentials: "include" })
       .then((response) => (response.ok ? response.json() : []))
       .then((items: Array<{ id: string }>) => {
         if (items[0]) {

@@ -28,7 +28,7 @@ export default function UsersPage() {
   const [statusMessage, setStatusMessage] = useState("");
   const [page, setPage] = useState(1);
   const { ref: tableRef, pageSize } = useAutoPageSize<HTMLDivElement>({ total: users.length, rowSelector: "[data-row]" });
-  useEffect(() => { const token = window.localStorage.getItem("bingo_access_token"); const storedUser = window.localStorage.getItem("bingo_user"); const orgId = new URLSearchParams(window.location.search).get("organizationId") ?? ""; setOrganizationId(orgId); if (storedUser) { try { setSessionUser(JSON.parse(storedUser)); } catch { setSessionUser({}); } } fetch(`http://localhost:3000/users${orgId ? `?organizationId=${encodeURIComponent(orgId)}` : ""}`, { headers: { Authorization: `Bearer ${token ?? ""}` } }).then((r) => r.ok ? r.json() : []).then(setUsers); }, []);
+  useEffect(() => { const storedUser = window.localStorage.getItem("bingo_user"); const orgId = new URLSearchParams(window.location.search).get("organizationId") ?? ""; setOrganizationId(orgId); if (storedUser) { try { setSessionUser(JSON.parse(storedUser)); } catch { setSessionUser({}); } } fetch(`http://localhost:3000/users${orgId ? `?organizationId=${encodeURIComponent(orgId)}` : ""}`, { credentials: "include" }).then((r) => r.ok ? r.json() : []).then(setUsers); }, []);
   const roleCodes = (sessionUser.roles ?? []).map((role) => typeof role === "string" ? role : role.code ?? "");
   const currentRole = roleCodes[0] || "USUARIO";
   const canCreateUsers = roleCodes.includes("INGENIERIA") || roleCodes.includes("SUPER_ADMIN") || roleCodes.includes("ORG_ADMIN") || roleCodes.includes("OPERA_ADMIN");
@@ -38,8 +38,7 @@ export default function UsersPage() {
     const { user, next } = confirming;
     setBusyId(user.id);
     setStatusMessage("");
-    const token = window.localStorage.getItem("bingo_access_token");
-    const response = await fetch(`http://localhost:3000/users/${user.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` }, body: JSON.stringify({ isActive: next }) });
+    const response = await fetch(`http://localhost:3000/users/${user.id}/status`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive: next }) });
     const data = (await response.json().catch(() => ({}))) as { message?: string };
     setBusyId("");
     setConfirming(null);

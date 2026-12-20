@@ -26,11 +26,9 @@ export default function DashboardPage() {
     if (directPath !== "/dashboard") { router.replace(directPath); return; }
     const role = current.roles?.[0] || current.role || "USUARIO";
     const platform = role === "INGENIERIA" || role === "SUPER_ADMIN";
-    const token = localStorage.getItem("bingo_access_token");
-    const headers = { Authorization: `Bearer ${token ?? ""}` };
-    fetch(`http://localhost:3000/organizations${platform ? "" : "/mine"}`, { headers }).then((r) => r.ok ? r.json() : []).then((items: Organization[]) => {
+    fetch(`http://localhost:3000/organizations${platform ? "" : "/mine"}`, { credentials: "include" }).then((r) => r.ok ? r.json() : []).then((items: Organization[]) => {
       setOrganizations(items);
-      if (!platform && items[0]) fetch(`http://localhost:3000/locals/organization/${items[0].id}`, { headers }).then((r) => r.ok ? r.json() : []).then((locals: Local[]) => {
+      if (!platform && items[0]) fetch(`http://localhost:3000/locals/organization/${items[0].id}`, { credentials: "include" }).then((r) => r.ok ? r.json() : []).then((locals: Local[]) => {
         setLocalCount(locals.length);
         if (["LOCAL_ADMIN", "CAJERO_VENDEDOR", "VENTA_CAJA"].includes(role) && locals.length > 0) {
           const destination = role === "LOCAL_ADMIN" ? "" : "/ventas-caja";
@@ -43,7 +41,7 @@ export default function DashboardPage() {
   const role = user?.roles?.[0] || user?.role || "USUARIO";
   const platform = role === "INGENIERIA" || role === "SUPER_ADMIN";
   const canManageUsers = ["INGENIERIA", "SUPER_ADMIN", "ORG_ADMIN"].includes(role);
-  const logout = () => { localStorage.removeItem("bingo_access_token"); localStorage.removeItem("bingo_user"); router.push("/login"); };
+  const logout = () => { void fetch("http://localhost:3000/auth/logout", { method: "POST", credentials: "include" }); localStorage.removeItem("bingo_user"); router.push("/login"); };
   const organization = organizations[0];
   const cards = [
     canManageUsers && { href: `/users${!platform && organization ? `?organizationId=${organization.id}` : ""}`, eyebrow: "Personas", title: "Administrar usuarios", description: "Gestiona accesos y responsabilidades.", tone: "cyan" },

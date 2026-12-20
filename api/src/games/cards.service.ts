@@ -1,11 +1,10 @@
-import { Injectable } from '@nestjs/common';
+﻿import { Inject, Injectable } from '@nestjs/common';
 import { Pool } from 'pg';
+import { PG_POOL } from '../db/db.module';
 
 @Injectable()
 export class CardsService {
-  private readonly pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-  });
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
   private readonly ranges = [
     [1, 9],
     [10, 19],
@@ -63,3 +62,5 @@ export class CardsService {
     return grids;
   }
 }
+
+

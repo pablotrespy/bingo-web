@@ -42,11 +42,17 @@ export default function SessionGuard() {
     } catch { setLabel("USUARIO"); }
     setReady(true);
     const originalFetch = window.fetch.bind(window);
+    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
 
-    window.fetch = async (...args) => {
-      const response = await originalFetch(...args);
+    window.fetch = async (input, init) => {
+      const requestInit: RequestInit = { ...init, credentials: init?.credentials ?? "include" };
+      const normalizedInput = typeof input === "string" && input.startsWith("http://localhost:3000")
+        ? `${apiBase}${input.slice("http://localhost:3000".length)}`
+        : input;
+      const response = await originalFetch(normalizedInput, requestInit);
 
       if (response.status === 401 && window.location.pathname !== "/login") {
+        void originalFetch("http://localhost:3000/auth/logout", { method: "POST", credentials: "include" });
         localStorage.removeItem("bingo_access_token");
         localStorage.removeItem("bingo_user");
         window.location.assign("/login");
@@ -67,5 +73,5 @@ export default function SessionGuard() {
     pathname.startsWith("/obs")
   )
     return null;
-  return <div className="fixed right-6 top-4 z-[100] flex items-center gap-3"><span className="text-sm font-semibold text-cyan-300">{label}</span><button type="button" onClick={() => { localStorage.removeItem("bingo_access_token"); localStorage.removeItem("bingo_user"); window.location.assign("/login"); }} className="rounded-lg border border-cyan-400 bg-slate-950 px-4 py-2 text-sm font-semibold text-cyan-300 hover:bg-cyan-400/10">Salir</button></div>;
+  return <div className="fixed right-6 top-4 z-[100] flex items-center gap-3"><span className="text-sm font-semibold text-cyan-300">{label}</span><button type="button" onClick={() => { void fetch("http://localhost:3000/auth/logout", { method: "POST", credentials: "include" }); localStorage.removeItem("bingo_access_token"); localStorage.removeItem("bingo_user"); window.location.assign("/login"); }} className="rounded-lg border border-cyan-400 bg-slate-950 px-4 py-2 text-sm font-semibold text-cyan-300 hover:bg-cyan-400/10">Salir</button></div>;
 }

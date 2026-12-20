@@ -17,6 +17,7 @@ export default function LoginPage() {
 
     try {
       const response = await fetch("http://localhost:3000/auth/login", {
+        credentials: "include",
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -27,8 +28,9 @@ export default function LoginPage() {
         throw new Error(data.message ?? "No fue posible iniciar sesión");
       }
 
-      window.localStorage.setItem("bingo_access_token", data.accessToken);
       window.localStorage.setItem("bingo_user", JSON.stringify(data.user));
+      // Compatibilidad temporal con instancias antiguas de la API durante la migración a cookie HttpOnly.
+      window.localStorage.setItem("bingo_access_token", data.accessToken);
       // Cada inicio de sesión comienza sin una jugada seleccionada en el tablero.
       // Mesa de control volverá a cargar explícitamente la próxima jugada.
       for (const key of Object.keys(window.localStorage)) {

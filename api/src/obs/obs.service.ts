@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+﻿import { Injectable } from '@nestjs/common';
 import { GamesService } from '../games/games.service';
 import { assertObsToken } from './obs-token';
 
@@ -172,10 +172,12 @@ export class ObsService {
   }
 
   private async compose(row: DrawRow, finishedFallback: boolean) {
-    const [winners, winnerCards] = await Promise.all([
-      this.games.listWinners(row.id),
-      this.games.listWinnerCards(row.id),
-    ]);
+    const winners = await this.games.listWinners(row.id);
+    const needsCards = winners.some((winner) => {
+      const type = String((winner as { prizeType?: string })?.prizeType ?? '').toLowerCase();
+      return type === 'line' || type === 'linea' || type === 'bingo';
+    });
+    const winnerCards = needsCards ? await this.games.listWinnerCards(row.id) : [];
     const finished = Boolean(row.finished ?? finishedFallback);
     return {
       finished,
@@ -208,3 +210,4 @@ export class ObsService {
     };
   }
 }
+

@@ -13,8 +13,7 @@ export default function ChangePasswordPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage("Actualizando contraseña...");
-    const token = localStorage.getItem("bingo_access_token");
-    const response = await fetch("http://localhost:3000/auth/change-password", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` }, body: JSON.stringify({ currentPassword, newPassword }) });
+    const response = await fetch("http://localhost:3000/auth/change-password", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ currentPassword, newPassword }) });
     const data = await response.json();
     if (!response.ok) { setMessage(data.message ?? "No fue posible actualizar la contraseña"); return; }
     const stored = localStorage.getItem("bingo_user");

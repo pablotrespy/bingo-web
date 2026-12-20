@@ -210,6 +210,9 @@ body {
   body * { visibility: hidden !important; }
   .print-ticket-area, .print-ticket-area * { visibility: visible !important; }
   .print-ticket-area { position: fixed !important; display: block !important; left: 0 !important; top: 0 !important; width: 80mm !important; margin: 0 !important; padding: 0 !important; }
+  aside, aside * { visibility: visible !important; }
+  aside { position: fixed !important; display: block !important; left: 0 !important; top: 0 !important; width: 80mm !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: #fff !important; color: #000 !important; }
+  aside > div:first-child, aside button { display: none !important; }
 }
 
 /* Números de los cartones ganadores: lectura reforzada en los popups. */

@@ -258,8 +258,8 @@ function announcementClip(type: "line" | "bingo", cards: number[], token: string
 
 // La repetición usa los datos guardados (orden de balotas y balota de
 // línea/bingo). No hay marca de tiempo por balota, así que se regenera el
-// ritmo del motor: 4 s por balota, marcada a los 3,5 s, pausa de 19 s en
-// línea y popups de 15 s / resultado de 30 s mínimo.
+// ritmo del motor: 4 s por balota, marcada a los 3,5 s, pausa de 18 s desde
+// el marcado en línea y popups de 15 s / resultado de 30 s mínimo.
 type ReplayEvent = {
   at: number;
   kind: "current" | "called" | "line" | "lineEnd" | "resume" | "bingo" | "result" | "done";
@@ -273,30 +273,35 @@ function buildReplayEvents(source: ObsState): ReplayEvent[] {
     .filter((number) => Number.isFinite(number) && number >= 1 && number <= 90);
   const lineWinners = (source.winners ?? []).filter((item) => item.prizeType === "line");
   const bingoWinners = (source.winners ?? []).filter((item) => item.prizeType === "bingo");
-  const lineAt = draw?.lineBp ?? null;
-  const bingoAt = draw?.bingoBp ?? null;
+  // bc es la posición dentro de la secuencia (bp es el número de la balota).
+  const lineAt = draw?.lineBc ?? null;
+  const bingoAt = draw?.bingoBc ?? null;
   const events: ReplayEvent[] = [];
   let at = 0;
   let bingoScheduled = false;
 
   for (let index = 0; index < numbers.length; index += 1) {
     const position = index + 1;
+    const markedAt = at + 3500;
     events.push({ at, kind: "current", number: numbers[index] });
-    events.push({ at: at + 3500, kind: "called", number: numbers[index] });
-    at += 4000;
-    if (lineAt === position && lineWinners.length > 0) {
-      events.push({ at, kind: "line" });
-      events.push({ at: at + 15000, kind: "lineEnd" });
-      at += 19000;
+    events.push({ at: markedAt, kind: "called", number: numbers[index] });
+    const isBingoBall = bingoAt === position && bingoWinners.length > 0;
+    if (lineAt === position && lineWinners.length > 0 && !isBingoBall) {
+      events.push({ at: markedAt, kind: "line" });
+      events.push({ at: markedAt + 15000, kind: "lineEnd" });
+      // 15 s de cartón + "seguimos" + 500 ms: la siguiente balota sale a
+      // los 18 s del marcado, igual que en el motor en vivo.
+      at = markedAt + 18000;
       events.push({ at, kind: "resume" });
-    }
-    if (bingoAt === position && bingoWinners.length > 0) {
+    } else if (isBingoBall) {
       bingoScheduled = true;
-      events.push({ at, kind: "bingo" });
-      events.push({ at: at + 15000, kind: "result" });
+      events.push({ at: markedAt, kind: "bingo" });
+      events.push({ at: markedAt + 15000, kind: "result" });
       const pages = Math.max(2, Math.ceil(Math.max(lineWinners.length, bingoWinners.length) / 2));
-      at += 15000 + pages * 15000;
+      at = markedAt + 15000 + pages * 15000;
       events.push({ at, kind: "done" });
+    } else {
+      at += 4000;
     }
   }
   if (!bingoScheduled && (lineWinners.length > 0 || bingoWinners.length > 0)) {
@@ -323,10 +328,12 @@ function replayStateAt(source: ObsState, events: ReplayEvent[], elapsed: number)
     else if (event.kind === "bingo") bingo = true;
     else if (event.kind === "result" || event.kind === "done") finished = true;
   }
-  const winners = [
-    ...(line ? (source.winners ?? []).filter((item) => item.prizeType === "line") : []),
-    ...(bingo ? (source.winners ?? []).filter((item) => item.prizeType === "bingo") : []),
-  ];
+  const winners = finished
+    ? [...(source.winners ?? [])]
+    : [
+        ...(line ? (source.winners ?? []).filter((item) => item.prizeType === "line") : []),
+        ...(bingo ? (source.winners ?? []).filter((item) => item.prizeType === "bingo") : []),
+      ];
   const draw = source.draw;
   return {
     ...source,
@@ -417,44 +424,116 @@ export default function ObsView({ localId, roomId, token, replayGameId = "" }: {
   }, []);
 
   useEffect(() => {
-    if ((!localId && !roomId) || !token) {
+    if (!isReplay && ((!localId && !roomId) || !token)) {
       setError(
         "Faltan parámetros en la URL. Usa /obs?room=ID_DE_SALA&token=TOKEN (o local=ID_DE_LOCAL para salas físicas).",
       );
       return;
     }
     let cancelled = false;
+    let inFlight = false;
+    let timer: number | null = null;
+
+    const schedule = (ms: number) => {
+      if (cancelled || isReplay) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void load();
+      }, ms);
+    };
+
+    const nextDelay = (data: ObsState | null) => {
+      if (!data?.game) return 3000;
+      const draw = data.draw;
+      const hasActivity = Boolean(draw?.started) || (draw?.calledNumbers?.length ?? 0) > 0;
+      if (hasActivity && !data.finished) return 1000;
+      return 2000;
+    };
+
     const load = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      let delay = 2000;
       try {
-        const endpoint = roomId
-          ? `${API_URL}/obs/room/${encodeURIComponent(roomId)}?token=${encodeURIComponent(token)}`
-          : `${API_URL}/obs/local/${encodeURIComponent(localId)}?token=${encodeURIComponent(token)}`;
+        const endpoint = isReplay
+          ? `${API_URL}/obs/replay/${encodeURIComponent(replayGameId)}?token=${encodeURIComponent(token)}`
+          : roomId
+            ? `${API_URL}/obs/room/${encodeURIComponent(roomId)}?token=${encodeURIComponent(token)}`
+            : `${API_URL}/obs/local/${encodeURIComponent(localId)}?token=${encodeURIComponent(token)}`;
         const response = await fetch(endpoint, { cache: "no-store" });
         if (!response.ok) {
           if (!cancelled) {
             setError(
               response.status === 401 || response.status === 503
                 ? "Token de OBS inválido o no configurado en la API."
-                : "No se pudo cargar el estado de la sala.",
+                : isReplay
+                  ? "No se pudo cargar la repetición de la jugada."
+                  : "No se pudo cargar el estado de la sala.",
             );
           }
+          delay = 3000;
           return;
         }
         const data = (await response.json()) as ObsState;
         if (cancelled) return;
+        if (isReplay) {
+          // La repetición es una sola foto histórica: se reproduce en el
+          // navegador con el mismo ritmo del motor, sin seguir sondeando OBS.
+          replaySourceRef.current = data;
+          setError(data.notice ?? null);
+          setState(replayStateAt(data, buildReplayEvents(data), 0));
+          setReplayStarted(true);
+          return;
+        }
         setState(data);
         setError(data.notice ?? null);
+        delay = nextDelay(data);
       } catch {
         if (!cancelled) setError("Sin conexión con la API del bingo.");
+        delay = 3000;
+      } finally {
+        inFlight = false;
+        if (!cancelled && !isReplay) schedule(delay);
       }
     };
-    load();
-    const timer = window.setInterval(load, 1000);
+
+    void load();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
-  }, [localId, roomId, token]);
+  }, [localId, roomId, token, replayGameId, isReplay]);
+
+  // Reproduce la jugada guardada con los mismos tiempos del sorteo en vivo.
+  // Los efectos de audio/popups leen el estado resultante, así que no hace
+  // falta duplicar lógica de anuncios: balotas, línea, bingo y resultado llegan
+  // cuando el estado de repetición cambia.
+  useEffect(() => {
+    if (!isReplay || !replayStarted) return;
+    const source = replaySourceRef.current;
+    if (!source) return;
+    const events = buildReplayEvents(source);
+    if (!events.length) return;
+    const lastAt = events[events.length - 1]?.at ?? 0;
+    const startedAt = Date.now();
+    const advance = () => {
+      const elapsed = Date.now() - startedAt;
+      const next = replayStateAt(source, events, elapsed);
+      setState((previous) => (sameReplayState(previous, next) ? previous : next));
+      if (elapsed > lastAt + 1000 && replayTimerRef.current !== null) {
+        window.clearInterval(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
+    };
+    advance();
+    replayTimerRef.current = window.setInterval(advance, 250);
+    return () => {
+      if (replayTimerRef.current !== null) {
+        window.clearInterval(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
+    };
+  }, [isReplay, replayStarted]);
 
   // Reloj del tablero: usa la hora del servidor para que la cuenta regresiva
   // de "Próxima jugada" no dependa del reloj de la PC de OBS.
@@ -834,7 +913,7 @@ export default function ObsView({ localId, roomId, token, replayGameId = "" }: {
           />
         )}
 
-        {error && !state && (
+        {error && (!state || !state.game) && (
           <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950 p-8 text-center">
             <div>
               <p className="text-3xl font-black text-rose-400">Vista OBS</p>
@@ -846,6 +925,7 @@ export default function ObsView({ localId, roomId, token, replayGameId = "" }: {
         <BingoBoardStage
           bingoAt={boardGame?.bingoAt}
           phase={phase}
+          phaseNote={isReplay ? "Repetición" : null}
           linePrize={boardGame?.linePrize}
           bingoPrize={boardGame?.bingoPrize}
           showBingoPrize={lineDone || (!drawStarted && prizeIndex === 1)}

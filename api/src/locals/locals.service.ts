@@ -1,12 +1,24 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+﻿import { BadRequestException, Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import { PG_POOL } from '../db/db.module';
 
 @Injectable()
-export class LocalsService {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+export class LocalsService implements OnModuleInit {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  private schemaReady = false;
+  private schemaPromise: Promise<void> | null = null;
+
+  async onModuleInit() { await this.prepare(); }
 
   private async prepare() {
+    if (this.schemaReady) return;
+    if (this.schemaPromise) return this.schemaPromise;
+    this.schemaPromise = this.prepareInternal().finally(() => { this.schemaPromise = null; });
+    return this.schemaPromise;
+  }
+
+  private async prepareInternal() {
     await this.pool.query(`ALTER TABLE locals ADD COLUMN IF NOT EXISTS address TEXT`);
     await this.pool.query(`ALTER TABLE locals ADD COLUMN IF NOT EXISTS postal_code VARCHAR(20)`);
     await this.pool.query(`ALTER TABLE locals ADD COLUMN IF NOT EXISTS phone VARCHAR(40)`);
@@ -14,6 +26,7 @@ export class LocalsService {
     await this.pool.query(`ALTER TABLE locals ADD COLUMN IF NOT EXISTS public_code CHAR(6)`);
     await this.pool.query(`CREATE SEQUENCE IF NOT EXISTS local_public_code_seq START 1`);
     await this.pool.query(`UPDATE locals SET public_code=lpad(nextval('local_public_code_seq')::text,6,'0') WHERE public_code IS NULL`);
+    this.schemaReady = true;
   }
 
   async list(organizationId: string) {

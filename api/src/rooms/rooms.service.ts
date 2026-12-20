@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+﻿import { BadRequestException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import { PG_POOL } from '../db/db.module';
 
 type RoomConfig = {
   autoStart: boolean;
@@ -17,11 +18,25 @@ type RoomConfigInput = Partial<RoomConfig>;
 const ROOM_FIELDS = `r.id, r.public_code AS "publicCode", r.organization_id AS "organizationId", r.local_id AS "localId", r.name, r.auto_start AS "autoStart", r.draw_interval_minutes AS "drawIntervalMinutes", r.sale_close_lead_minutes AS "saleCloseLeadMinutes", r.load_lead_minutes AS "loadLeadMinutes", r.min_schedule_lead_minutes AS "minScheduleLeadMinutes", r.max_queue_delay_minutes AS "maxQueueDelayMinutes", r.ball_seconds AS "ballSeconds"`;
 
 @Injectable()
-export class RoomsService {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+export class RoomsService implements OnModuleInit {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
   private schemaReady = false;
+  private schemaPromise: Promise<void> | null = null;
+
+  async onModuleInit() {
+    await this.prepare();
+  }
+
   private async prepare() {
     if (this.schemaReady) return;
+    if (this.schemaPromise) return this.schemaPromise;
+    this.schemaPromise = this.prepareInternal().finally(() => {
+      this.schemaPromise = null;
+    });
+    return this.schemaPromise;
+  }
+
+  private async prepareInternal() {
     await this.pool.query(`CREATE SEQUENCE IF NOT EXISTS room_public_code_seq START 1`);
     await this.pool.query(`CREATE TABLE IF NOT EXISTS rooms (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT, local_id uuid NULL REFERENCES locals(id) ON DELETE RESTRICT, public_code char(6) UNIQUE NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
     await this.pool.query(`ALTER TABLE rooms ALTER COLUMN local_id DROP NOT NULL`);
@@ -173,3 +188,5 @@ export class RoomsService {
   }
   async remove(id: string) { await this.prepare(); const room = await this.findOne(id); const related = await this.pool.query(`SELECT table_schema, table_name FROM information_schema.columns WHERE column_name='room_id' AND table_schema='public' AND table_name <> 'rooms'`); for (const item of related.rows) { const table = `"${item.table_schema.replace(/"/g, '""')}"."${item.table_name.replace(/"/g, '""')}"`; const count = await this.pool.query(`SELECT COUNT(*)::int AS count FROM ${table} WHERE room_id=$1`, [id]); if (count.rows[0].count > 0) throw new BadRequestException('No se puede eliminar la sala porque tiene operaciones asociadas'); } await this.pool.query(`DELETE FROM rooms WHERE id=$1`, [id]); return { id: room.id, message: 'Sala eliminada correctamente' }; }
 }
+
+

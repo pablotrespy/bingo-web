@@ -1,20 +1,33 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+﻿import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import { PG_POOL } from '../db/db.module';
 
 @Injectable()
-export class SalesPointsService {
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL });
+export class SalesPointsService implements OnModuleInit {
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  private schemaReady = false;
+
+  async onModuleInit() {
+    await this.prepare();
+  }
+
   private async prepare() {
+    if (this.schemaReady) return;
     await this.pool.query(`CREATE SEQUENCE IF NOT EXISTS sales_point_public_code_seq START 1`);
     await this.pool.query(`CREATE TABLE IF NOT EXISTS sales_points (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT, public_code char(6) UNIQUE NOT NULL, name text NULL, phone text NULL, email text NULL, address text NULL, postal_code text NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
     await this.pool.query(`CREATE TABLE IF NOT EXISTS rooms (id uuid PRIMARY KEY, organization_id uuid NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT, local_id uuid NULL REFERENCES locals(id) ON DELETE RESTRICT, public_code char(6) UNIQUE NOT NULL, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
     await this.pool.query(`ALTER TABLE rooms ALTER COLUMN local_id DROP NOT NULL`);
     await this.pool.query(`ALTER TABLE sales_points ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true`);
     await this.pool.query(`CREATE TABLE IF NOT EXISTS sales_point_rooms (sales_point_id uuid NOT NULL REFERENCES sales_points(id) ON DELETE CASCADE, room_id uuid NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (sales_point_id, room_id))`);
+    this.schemaReady = true;
   }
-  async list(organizationId: string) {
+  async list(organizationId: string, actor?: { sub?: string; roles?: string[] }) {
     await this.prepare();
+    if (actor && !actor.roles?.some((role) => ['INGENIERIA', 'SUPER_ADMIN'].includes(role))) {
+      const access = await this.pool.query(`SELECT 1 FROM memberships WHERE user_id=$1 AND organization_id=$2 AND status='ACTIVE'`, [actor.sub, organizationId]);
+      if (!access.rowCount) throw new ForbiddenException('No tiene acceso a esta organización');
+    }
     const result = await this.pool.query(`SELECT id, public_code AS "publicCode", organization_id AS "organizationId", name, phone, email, address, postal_code AS "postalCode", is_active AS "isActive", created_at AS "createdAt" FROM sales_points WHERE organization_id=$1 ORDER BY public_code ASC`, [organizationId]);
     return result.rows;
   }
@@ -36,9 +49,13 @@ export class SalesPointsService {
     if (!result.rowCount) throw new NotFoundException('Punto de venta no encontrado');
     return result.rows[0];
   }
-  async listRooms(salesPointId: string) {
+  async listRooms(salesPointId: string, actor?: { sub?: string; roles?: string[] }) {
     await this.prepare();
-    await this.findPoint(salesPointId);
+    const point = await this.findPoint(salesPointId);
+    if (actor && !actor.roles?.some((role) => ['INGENIERIA', 'SUPER_ADMIN'].includes(role))) {
+      const access = await this.pool.query(`SELECT 1 FROM memberships WHERE user_id=$1 AND organization_id=$2 AND status='ACTIVE'`, [actor.sub, point.organizationId]);
+      if (!access.rowCount) throw new ForbiddenException('No tiene acceso a este punto de venta');
+    }
     const result = await this.pool.query(`SELECT r.id, r.public_code AS "publicCode", r.name, r.organization_id AS "organizationId", r.local_id AS "localId" FROM sales_point_rooms spr INNER JOIN rooms r ON r.id=spr.room_id WHERE spr.sales_point_id=$1 ORDER BY r.public_code ASC`, [salesPointId]);
     return result.rows;
   }
