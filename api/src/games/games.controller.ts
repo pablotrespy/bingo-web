@@ -21,7 +21,7 @@ export class GamesController {
   @Post(':id/generate-cards') generateCards(@Param('id') id: string) { return this.cardsService.generate(id); }
   @Get(':id') get(@Param('id') id: string) { return this.service.get(id); }
   @Get(':id/obs-url') async obsUrl(@Param('id') id: string) { const game = await this.service.get(id); return { url: `/obs?room=${encodeURIComponent(String(game.roomId ?? ''))}&token=${encodeURIComponent(configuredObsToken())}` }; }
-  @Get(':id/replay-url') replayUrl(@Param('id') id: string) { return { url: `/obs?replay=${encodeURIComponent(id)}&token=${encodeURIComponent(configuredObsToken())}` }; }
+  @Get(':id/replay-url') async replayUrl(@Param('id') id: string) { const game = await this.service.get(id); return { url: `/obs?replay=${encodeURIComponent(id)}&room=${encodeURIComponent(String(game.roomId ?? ''))}&token=${encodeURIComponent(configuredObsToken())}` }; }
   @Get(':id/inventory') inventory(@Param('id') id: string) { return this.service.inventory(id); }
   @Get(':id/sales') sales(@Param('id') id: string) { return this.service.listSales(id); }
   @Get(':id/cards') cards(@Param('id') id: string) { return this.service.listCards(id); }
