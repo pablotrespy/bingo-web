@@ -95,6 +95,16 @@ class ObsAudioQueue {
   private cache = new Map<string, HTMLAudioElement>();
   private playing = false;
   private blocked = false;
+  private enabled = true;
+
+  setEnabled(enabled: boolean) {
+    this.enabled = enabled;
+    for (const element of this.cache.values()) {
+      element.volume = enabled ? 1 : 0;
+      if (!enabled) element.pause();
+    }
+    if (enabled) this.next();
+  }
 
   play(urls: string[]) {
     const valid = urls.filter(Boolean);
@@ -128,7 +138,7 @@ class ObsAudioQueue {
   }
 
   private next() {
-    if (this.playing || this.blocked) return;
+    if (!this.enabled || this.playing || this.blocked) return;
     const item = this.queue.shift();
     if (!item) return;
     if ("speech" in item) {

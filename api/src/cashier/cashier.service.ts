@@ -73,9 +73,13 @@ export class CashierService implements OnModuleInit {
     return result.rowCount ? this.summary(result.rows[0].id) : this.open(localId, sellerUserId);
   }
 
-  async currentAtSalesPoint(sellerUserId: string) {
+  async currentAtSalesPoint(sellerUserId: string, requestedSalesPointId?: string, roles: string[] = []) {
     await this.prepare();
-    const point = await this.resolveSalesPoint(sellerUserId);
+    const admin = this.isAdmin(roles);
+    const point = requestedSalesPointId && admin
+      ? (await this.pool.query(`SELECT id, organization_id AS "organizationId", name, is_active AS "isActive" FROM sales_points WHERE id=$1`, [requestedSalesPointId])).rows[0]
+      : await this.resolveSalesPoint(sellerUserId);
+    if (!point) throw new ForbiddenException('Punto de venta no encontrado o sin acceso');
     const result = await this.pool.query(`SELECT id FROM cashier_shifts WHERE sales_point_id=$1 AND status='ABIERTA' ORDER BY opened_at DESC LIMIT 1`, [point.id]);
     return result.rowCount ? this.summary(result.rows[0].id) : null;
   }

@@ -202,7 +202,16 @@ export default function ReportsCenterPage() {
                 <div className="flex items-end gap-3">
                   <button className="w-36 rounded-lg bg-cyan-400 py-2 text-sm font-bold text-slate-950">Consultar</button>
                   {loaded && (
-                    <button type="button" onClick={download} className="ml-auto w-36 rounded-lg bg-emerald-500 py-2 text-sm font-bold text-slate-950">Descargar Excel</button>
+                    <>
+                      <button type="button" onClick={download} className="ml-auto w-36 rounded-lg bg-emerald-500 py-2 text-sm font-bold text-slate-950">Descargar Excel</button>
+                      <button
+                        type="button"
+                        onClick={() => { setLoaded(false); setRows([]); setMessage(""); setPage(1); }}
+                        className="w-36 rounded-lg border border-slate-600 py-2 text-sm font-bold text-slate-200 transition hover:border-cyan-400 hover:text-cyan-300"
+                      >
+                        Cerrar consulta
+                      </button>
+                    </>
                   )}
                 </div>
               </form>

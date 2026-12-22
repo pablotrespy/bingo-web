@@ -366,6 +366,8 @@ export function BingoBoardStage({
   startCountdown,
   emptyOverlay,
   showRoomName = true,
+  voiceEnabled,
+  onToggleVoice,
 }: {
   bingoAt?: string | null;
   phase?: string | null;
@@ -380,6 +382,8 @@ export function BingoBoardStage({
   startCountdown?: number | null;
   emptyOverlay?: ReactNode;
   showRoomName?: boolean;
+  voiceEnabled?: boolean;
+  onToggleVoice?: () => void;
 }) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -489,6 +493,17 @@ export function BingoBoardStage({
           </span>
         ))}
       </div>
+      {onToggleVoice && (
+        <button
+          type="button"
+          aria-label={voiceEnabled ? "Silenciar voz" : "Activar voz"}
+          title={voiceEnabled ? "Silenciar voz" : "Activar voz"}
+          onClick={onToggleVoice}
+          className="absolute bottom-4 right-5 z-30 flex h-12 w-12 items-center justify-center rounded-full border-2 border-cyan-300 bg-slate-950/95 text-2xl shadow-[0_0_22px_rgba(0,217,255,.35)] transition hover:bg-cyan-400/15 focus:outline-none focus:ring-2 focus:ring-cyan-300 focus:ring-offset-2 focus:ring-offset-slate-950"
+        >
+          {voiceEnabled ? "🔊" : "🔇"}
+        </button>
+      )}
 
       <div className="pointer-events-none absolute inset-x-6 top-8 z-20 flex h-24 items-center">
         <div className="absolute left-[37%] flex -translate-x-1/2 items-center gap-4">

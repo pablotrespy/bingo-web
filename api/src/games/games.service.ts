@@ -154,7 +154,7 @@ export class GamesService implements OnModuleInit {
     );
     this.schemaReady = true;
   }
-  private readonly statusSql = `CASE WHEN g.canceled THEN 'CANCELADO' WHEN g.archived_at IS NOT NULL AND COALESCE(d.cut,false) THEN 'CORTADA' WHEN COALESCE(d.finished,false) THEN 'FINALIZADA' WHEN g.archived_at IS NOT NULL THEN 'FINALIZADA' WHEN g.started_at IS NOT NULL THEN 'EN JUEGO' WHEN g.loaded_at IS NOT NULL THEN 'ESPERA' WHEN g.cards_sold = 0 AND now() >= g.sale_close_at THEN 'CANCELADO' WHEN now() < g.sale_open_at THEN 'PROGRAMADO' WHEN now() < g.sale_close_at THEN 'VENTA' ELSE 'VENTA CERRADA' END`;
+  private readonly statusSql = `CASE WHEN g.canceled THEN 'CANCELADO' WHEN g.archived_at IS NOT NULL AND COALESCE(d.cut,false) THEN 'CORTADA' WHEN COALESCE(d.finished,false) THEN 'FINALIZADA' WHEN g.archived_at IS NOT NULL THEN 'FINALIZADA' WHEN g.started_at IS NOT NULL OR COALESCE(d.started,false) OR COALESCE(d.current,0) > 0 OR COALESCE(jsonb_array_length(d.called_numbers),0) > 0 THEN 'EN JUEGO' WHEN g.loaded_at IS NOT NULL THEN 'ESPERA' WHEN g.cards_sold = 0 AND now() >= g.sale_close_at THEN 'CANCELADO' WHEN now() < g.sale_open_at THEN 'PROGRAMADO' WHEN now() < g.sale_close_at THEN 'VENTA' ELSE 'VENTA CERRADA' END`;
   async create(input: Record<string, unknown>) {
     const organizationId = String(input.organizationId ?? '');
     const roomId = String(input.roomId ?? '');

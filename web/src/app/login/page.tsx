@@ -48,7 +48,6 @@ export default function LoginPage() {
     <main className="bingo-shell flex min-h-screen items-center justify-center px-5 py-10 text-white sm:px-6 sm:py-12">
       <section className="bingo-panel w-full max-w-md rounded-3xl p-7 sm:p-9">
         <div className="mb-8">
-          <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-300 font-black text-slate-950 shadow-[0_0_28px_rgba(88,214,232,.28)]">B</div>
           <p className="text-sm font-semibold uppercase tracking-[0.25em] text-cyan-300">BINGO-WEB</p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight">Acceso a la plataforma</h1>
           <p className="mt-2 text-sm leading-6 text-slate-400">Ingresa con tu cuenta autorizada de administración.</p>
